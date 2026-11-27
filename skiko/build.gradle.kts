@@ -1,9 +1,6 @@
 @file:OptIn(ExperimentalKotlinGradlePluginApi::class, ExperimentalWasmDsl::class)
 
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
-import groovy.json.JsonOutput
-import groovy.json.JsonSlurper
-import org.gradle.api.publish.tasks.GenerateModuleMetadata
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.kotlin.dsl.withType
@@ -11,11 +8,16 @@ import org.jetbrains.compose.internal.publishing.MavenCentralProperties
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.KotlinJsCompile
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.js.nodejs.NodeJsPlugin
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec
+import org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsPlugin
 import org.jetbrains.skiko.build.configuration.WasmImportsGeneratorCompilerPluginSupportPlugin
 import org.jetbrains.skiko.build.configuration.WasmImportsGeneratorForTestCompilerPluginSupportPlugin
 import org.jetbrains.skiko.build.configuration.configureGenerateSymbolsList
 import org.jetbrains.skiko.build.configuration.configureIOSTestsWithMetal
 import org.jetbrains.skiko.build.configuration.configureKotlinCompilerOptions
+import org.jetbrains.skiko.build.configuration.configureNativeRootPublication
 import org.jetbrains.skiko.build.configuration.configureNativeTarget
 import org.jetbrains.skiko.build.configuration.configureSignAndPublishDependencies
 import org.jetbrains.skiko.build.configuration.configureWasmMainModuleSideModuleInputs
@@ -98,7 +100,6 @@ val coreDependencies: SkikoDependencyScope.() -> Unit = {
         all {
             staticSkiaLibs(
                 "skia",
-                "skia_ganesh_ext",
                 "svg",
                 "skparagraph",
                 "skshaper",
@@ -127,39 +128,35 @@ val coreDependencies: SkikoDependencyScope.() -> Unit = {
                     "CoreText",
                     "Foundation",
                     "IOKit",
-                    "Metal",
-                    "OpenGL",
                     "QuartzCore",  // for CoreAnimation
                 )
             }
 
             windows {
-                    staticSkiaLibs("d3d12allocator")
-                    // m151 SkSL adopted Chromium's raw_ptr<T> (BackupRefPtr/MiraclePtr), which is
-                    // active on Windows (no-op elsewhere). skia.lib now references partition_alloc
-                    // and raw_ptr symbols that live in these split-out static libs, so link them.
-                    // allocator_shim is intentionally omitted: it overrides global malloc and is not
-                    // referenced by skia.
-                    staticSkiaLibs("raw_ptr", "allocator_core", "allocator_base")
+                    x64 {
+                        // m151 SkSL adopted Chromium's raw_ptr<T> (BackupRefPtr/MiraclePtr), which is
+                        // active on Windows x64 (no-op elsewhere). skia.lib now references partition_alloc
+                        // and raw_ptr symbols that live in these split-out static libs, so link them.
+                        // allocator_shim is intentionally omitted: it overrides global malloc and is not
+                        // referenced by skia.
+                        staticSkiaLibs("raw_ptr", "allocator_core", "allocator_base")
+                    }
             }
 
             linux {
                 // Hack to fix problem with linker not always finding certain declarations.
                 directStaticSkiaLibs(
                     "skia",
-                    "skia_ganesh_ext",
                     "skunicode_core",
                     "skunicode_icu",
                     "skshaper",
                 )
-                dynamicSystemLibs("GL", "X11", "fontconfig")
-                arm64 { dynamicSystemLibs("EGL") }
+                dynamicSystemLibs("X11", "fontconfig")
             }
 
             android {
                 // Hack to fix problem with linker not always finding certain declarations.
-                directStaticSkiaLibs("skia", "skia_ganesh_ext")
-                dynamicSystemLibs("GLESv3", "EGL")
+                directStaticSkiaLibs("skia")
             }
         }
         native {
@@ -170,16 +167,14 @@ val coreDependencies: SkikoDependencyScope.() -> Unit = {
                     "skshaper",
                     "skunicode_core",
                     "skunicode_icu",
-                    "skia",
-                    "skia_ganesh_ext"
+                    "skia"
                 )
-                dynamicSystemLibs("fontconfig", "GL")
-                arm64 { dynamicSystemLibs("EGL") }
+                dynamicSystemLibs("fontconfig")
             }
 
             windows {
+                compilerFlags("-DSK_DIRECT3D")
                 staticSkiaLibs(
-                    "d3d12allocator",
                     "raw_ptr",
                     "allocator_core",
                     "allocator_base",
@@ -213,7 +208,6 @@ val coreDependencies: SkikoDependencyScope.() -> Unit = {
             ios {
                 staticSkiaLibs("piex", "dng_sdk")
                 frameworks(
-                    "Metal",
                     "CoreGraphics",
                     "CoreText",
                     "UIKit",
@@ -223,7 +217,6 @@ val coreDependencies: SkikoDependencyScope.() -> Unit = {
             tvos {
                 staticSkiaLibs("piex", "dng_sdk")
                 frameworks(
-                    "Metal",
                     "CoreGraphics",
                     "CoreText",
                     "UIKit",
@@ -243,7 +236,6 @@ val coreDependencies: SkikoDependencyScope.() -> Unit = {
             linkFlags(
                 "-s", "MAIN_MODULE=2",
                 "-s", "AUTOLOAD_DYLIBS=0",
-                "-l", "GL",
                 "-s", "MAX_WEBGL_VERSION=2",
                 "-s", "MIN_WEBGL_VERSION=2",
                 "-s", "MODULARIZE=1",
@@ -266,13 +258,24 @@ val skikoProjectContext = SkikoProjectContext(
     windowsSdkPathProvider = {
         findWindowsSdkPaths(gradle, targetArch)
     },
-    additionalRuntimeLibraries = project.registerAdditionalLibraries(targetOs, targetArch, skiko, skikoArtifacts),
+    additionalRuntimeLibraries = emptyList(),
     configureDependencies = coreDependencies
 )
 
 allprojects {
     group = skikoArtifacts.groupId
     version = skiko.deployVersion
+
+    // TODO https://youtrack.jetbrains.com/issue/CMP-11110 Remove compromised root certificate workaround after updating to Kotlin 2.5.0
+    // Override the node version to fix https://youtrack.jetbrains.com/issue/CMP-11011
+    // Workaround is from https://youtrack.jetbrains.com/issue/KT-90732
+    val subproject = this
+    subproject.plugins.withType<NodeJsPlugin>().configureEach {
+        subproject.extensions.getByType(NodeJsEnvSpec::class.java).version.set("26.12.1")
+    }
+    subproject.plugins.withType<WasmNodeJsPlugin>().configureEach {
+        subproject.extensions.getByType(WasmNodeJsEnvSpec::class.java).version.set("26.12.1")
+    }
 }
 
 repositories {
@@ -507,6 +510,8 @@ fun configureSymbolsFor(os: OS, arch: Arch) {
     val coreObjcCompile = if (os.isMacOs) tasks.named<CompileSkikoObjCTask>("objcCompile$suffix") else null
     val requiredSymbols = skikoProjectContext.jvmRequiredSymbolsFor(os, arch)
     dependencies.add(requiredSymbols.name, project(":skiko-skottie"))
+    dependencies.add(requiredSymbols.name, project(":skiko-platform"))
+    dependencies.add(requiredSymbols.name, project(":skiko-ganesh"))
     if (os != OS.Android && supportAwt) {
         dependencies.add(requiredSymbols.name, project(":skiko-graphite"))
     }
@@ -543,9 +548,11 @@ if (supportWeb) {
     skikoProjectContext.provideWasmTestResources()
 
     val linkWasmSideModules = skikoProjectContext.wasmSideModulesFor("linkWasm").also {
+        dependencies.add(it.name, project(":skiko-ganesh"))
         dependencies.add(it.name, project(":skiko-skottie"))
     }
     val linkWasmD8SideModules = skikoProjectContext.wasmSideModulesFor("linkWasmD8WithES6").also {
+        dependencies.add(it.name, project(":skiko-ganesh"))
         dependencies.add(it.name, project(":skiko-skottie"))
     }
     skikoProjectContext.configureWasmMainModuleSideModuleInputs(
@@ -556,43 +563,7 @@ if (supportWeb) {
 
 skikoProjectContext.declarePublications()
 
-// A JVM target is enabled when producing the native-only KMP root so common metadata is
-// compiled with the metadata/JVM compiler. Do not advertise that unpublished forked AWT
-// target: non-native consumers continue to use the upstream Skiko coordinates.
-if (providers.gradleProperty("skiko.native.root.only").map(String::toBoolean).getOrElse(false)) {
-    val publishedNativeTargets =
-        setOf(
-            "linux_x64",
-            "linux_arm64",
-            "mingw_x64",
-            "macos_x64",
-            "macos_arm64",
-        )
-    tasks.named<GenerateModuleMetadata>("generateMetadataFileForKotlinMultiplatformPublication") {
-        doLast {
-            val metadataFile = outputFile.get().asFile
-            @Suppress("UNCHECKED_CAST")
-            val metadata = JsonSlurper().parseText(
-                metadataFile.readText(Charsets.UTF_8)
-            ) as MutableMap<String, Any?>
-            @Suppress("UNCHECKED_CAST")
-            val variants = metadata["variants"] as List<Map<String, Any?>>
-            metadata["variants"] = variants.filter { variant ->
-                @Suppress("UNCHECKED_CAST")
-                val attributes = variant["attributes"] as? Map<String, Any?>
-                val nativeTarget = attributes?.get("org.jetbrains.kotlin.native.target") as? String
-                nativeTarget in publishedNativeTargets || variant["name"] in setOf(
-                    "metadataApiElements",
-                    "metadataSourcesElements",
-                )
-            }
-            metadataFile.writeText(
-                JsonOutput.prettyPrint(JsonOutput.toJson(metadata)) + "\n",
-                Charsets.UTF_8,
-            )
-        }
-    }
-}
+configureNativeRootPublication()
 
 val mavenCentral = MavenCentralProperties(project)
 val hasLegacySigningKey = providers.gradleProperty("signing.secretKeyRingFile").isPresent

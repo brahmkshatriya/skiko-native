@@ -5,13 +5,13 @@ offscreen drawing, GPU rendering, text and paragraph layout, images, paths, effe
 window rendering through `SkiaLayer`.
 
 This fork adds Kotlin/Native desktop support for Linux, Windows, and macOS. Native applications
-do not require a JVM at runtime. The latest published fork release is `0.153.1` under the
-`dev.brahmkshatriya.skiko` Maven group.
+do not require a JVM at runtime. The desktop-native modules use the `dev.brahmkshatriya.skiko`
+Maven group.
 
-The development version in this checkout is `0.156.1`, tracking upstream Skiko through
-`2810fc213b7b` with Skia `m156-6416302ae5` and Kotlin `2.4.20`. It retains the fork's
+This checkout tracks upstream Skiko `v0.158.0-alpha02` at `aca50624d806`, with Skia
+`m158-d136e95b7c` and Kotlin `2.4.20`. It retains the fork's
 Linux, Windows, and macOS native backends. Use Kotlin `2.4.20` for native consumers of
-this development build. This version has not been published yet.
+this build.
 
 ## Supported targets
 
@@ -28,9 +28,8 @@ this development build. This version has not been published yet.
 | Kotlin/Native iOS | Device and simulator | Available |
 | Kotlin/Native Windows arm64 | — | Not currently available |
 
-Release tags are configured to build every desktop-native publication first, merge and verify the
-complete Maven repository, and then upload the root module and all platform modules together in one
-Maven Central deployment.
+Release tags build and verify the Core, Ganesh, and Platform desktop-native publications.
+The release workflow uploads all three modules and their target libraries together to Maven Central.
 
 ## Features
 
@@ -228,11 +227,11 @@ Publish the native artifacts to Maven Local with:
 
 ## Use in a Kotlin Multiplatform project
 
-For the `0.153.1` fork release, use the `dev.brahmkshatriya.skiko` coordinates:
+Use the `dev.brahmkshatriya.skiko` coordinates for desktop-native targets:
 
 ```kotlin
 plugins {
-    kotlin("multiplatform") version "2.3.20"
+    kotlin("multiplatform") version "2.4.20"
 }
 
 repositories {
@@ -247,13 +246,14 @@ kotlin {
     macosArm64()
 
     sourceSets.commonMain.dependencies {
-        implementation("dev.brahmkshatriya.skiko:skiko:0.153.1")
+        implementation("dev.brahmkshatriya.skiko:skiko-platform:0.158.0-alpha02")
     }
 }
 ```
 
-Kotlin Multiplatform selects the corresponding `skiko-linuxx64`, `skiko-linuxarm64`,
-`skiko-mingwx64`, `skiko-macosx64`, or `skiko-macosarm64` KLIB from the root `skiko` publication.
+Use `skiko-platform` for `SkiaLayer`, `skiko-ganesh` for GPU contexts and surfaces, or `skiko` for
+CPU drawing and text. Platform includes Ganesh, and Ganesh includes Core. Kotlin Multiplatform
+selects the corresponding KLIB for the application target.
 Kotlin/Native Windows ARM64 is not currently available because the Kotlin/Native toolchain exposes
 only the `mingwX64` Windows target.
 
@@ -302,7 +302,7 @@ Windows applications using text shaping must place the matching `icudtl.dat` bes
 The `skiko-mingwx64` publication provides it through the `icudtl` classifier:
 
 ```text
-dev.brahmkshatriya.skiko:skiko-mingwx64:0.153.1:icudtl@dat
+dev.brahmkshatriya.skiko:skiko-mingwx64:0.158.0-alpha02:icudtl@dat
 ```
 
 Application packagers must also include any DLLs directly imported by their final executable or

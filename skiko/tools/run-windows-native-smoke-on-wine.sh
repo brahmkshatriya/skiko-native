@@ -38,16 +38,21 @@ if [[ ! -x "$KONANC" ]]; then
 fi
 
 SKIKO_KLIB="$SKIKO_DIR/build/classes/kotlin/mingwX64/main/klib/skiko"
+GANESH_KLIB="$SKIKO_DIR/skiko-ganesh/build/classes/kotlin/mingwX64/main/klib/skiko-ganesh"
+PLATFORM_KLIB="$SKIKO_DIR/skiko-platform/build/classes/kotlin/mingwX64/main/klib/skiko-platform"
 ATOMICFU=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-mingwx64/0.23.1" -name 'atomicfu.klib' -print -quit)
 ATOMICFU_CINTEROP=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/atomicfu-mingwx64/0.23.1" -name 'atomicfu-cinterop-interop.klib' -print -quit)
 COROUTINES=$(find "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlinx/kotlinx-coroutines-core-mingwx64/1.8.0" -name 'kotlinx-coroutines-core.klib' -print -quit)
-SKIKO_CINTEROP="$SKIKO_DIR/build/classes/kotlin/mingwX64/main/cinterop/skiko-cinterop-skiko"
 CINTEROP_ARGS=()
-if [[ -d "$SKIKO_CINTEROP" ]]; then
-    CINTEROP_ARGS=(-library "$SKIKO_CINTEROP")
-fi
+for cinterop in \
+    "$SKIKO_DIR/build/classes/kotlin/mingwX64/main/cinterop/skiko-cinterop-skiko" \
+    "$SKIKO_DIR/skiko-ganesh/build/classes/kotlin/mingwX64/main/cinterop/skiko-ganesh-cinterop-skiko-ganesh"; do
+    if [[ -d "$cinterop" ]]; then
+        CINTEROP_ARGS+=(-library "$cinterop")
+    fi
+done
 
-for dependency in "$SKIKO_KLIB" "$ATOMICFU" "$ATOMICFU_CINTEROP" "$COROUTINES"; do
+for dependency in "$SKIKO_KLIB" "$GANESH_KLIB" "$PLATFORM_KLIB" "$ATOMICFU" "$ATOMICFU_CINTEROP" "$COROUTINES"; do
     if [[ -z "$dependency" || ! -e "$dependency" ]]; then
         echo "Required KLIB is missing: $dependency" >&2
         exit 1
@@ -112,6 +117,8 @@ KOTLIN
     -target mingw_x64 \
     -produce program \
     -library "$SKIKO_KLIB" \
+    -library "$GANESH_KLIB" \
+    -library "$PLATFORM_KLIB" \
     -library "$ATOMICFU" \
     -library "$ATOMICFU_CINTEROP" \
     -library "$COROUTINES" \
@@ -120,14 +127,14 @@ KOTLIN
     -o "$OUT_DIR/skiko-wine-smoke"
 
 cat > "$OUT_DIR/native-library-smoke.kt" <<'KOTLIN'
-import org.jetbrains.skiko.loadAngleLibrary
-import org.jetbrains.skiko.loadOpenGLLibrary
+import org.jetbrains.skiko.loadWindowsAngleLibrary
+import org.jetbrains.skiko.loadWindowsOpenGLLibrary
 
 fun main() {
-    loadOpenGLLibrary()
+    loadWindowsOpenGLLibrary()
     println("opengl=loaded")
     try {
-        loadAngleLibrary()
+        loadWindowsAngleLibrary()
         println("angle=loaded")
     } catch (error: Throwable) {
         println("angle=unavailable:${error.message}")
@@ -138,8 +145,10 @@ KOTLIN
 "$KONANC" \
     -target mingw_x64 \
     -produce program \
-    -friend-modules "$SKIKO_KLIB" \
+    -friend-modules "$PLATFORM_KLIB" \
     -library "$SKIKO_KLIB" \
+    -library "$GANESH_KLIB" \
+    -library "$PLATFORM_KLIB" \
     -library "$ATOMICFU" \
     -library "$ATOMICFU_CINTEROP" \
     -library "$COROUTINES" \
@@ -206,6 +215,8 @@ KOTLIN
         -target mingw_x64 \
         -produce program \
         -library "$SKIKO_KLIB" \
+        -library "$GANESH_KLIB" \
+        -library "$PLATFORM_KLIB" \
         -library "$ATOMICFU" \
         -library "$ATOMICFU_CINTEROP" \
         -library "$COROUTINES" \

@@ -112,7 +112,13 @@ jobs:
             -Pskiko.native.mac.enabled=true \
             :publishKotlinMultiplatformPublicationToBuildRepoRepository \
             :publishLinuxX64PublicationToBuildRepoRepository \
-            :publishLinuxArm64PublicationToBuildRepoRepository
+            :publishLinuxArm64PublicationToBuildRepoRepository \
+            :skiko-ganesh:publishKotlinMultiplatformPublicationToBuildRepoRepository \
+            :skiko-ganesh:publishLinuxX64PublicationToBuildRepoRepository \
+            :skiko-ganesh:publishLinuxArm64PublicationToBuildRepoRepository \
+            :skiko-platform:publishKotlinMultiplatformPublicationToBuildRepoRepository \
+            :skiko-platform:publishLinuxX64PublicationToBuildRepoRepository \
+            :skiko-platform:publishLinuxArm64PublicationToBuildRepoRepository
 
       - uses: actions/upload-artifact@v4
         name: Stage Linux Maven repository
@@ -182,7 +188,9 @@ jobs:
             -Pdeploy.version=${{ needs.prepare.outputs.version }} \
             -Pskiko.awt.enabled=false \
             -Pskiko.native.windows.enabled=true \
-            :publishMingwX64PublicationToBuildRepoRepository
+            :publishMingwX64PublicationToBuildRepoRepository \
+            :skiko-ganesh:publishMingwX64PublicationToBuildRepoRepository \
+            :skiko-platform:publishMingwX64PublicationToBuildRepoRepository
 
       - uses: actions/upload-artifact@v4
         name: Stage Windows Maven repository
@@ -237,7 +245,11 @@ jobs:
             -Pskiko.awt.enabled=true \
             -Pskiko.native.mac.enabled=true \
             :publishMacosX64PublicationToBuildRepoRepository \
-            :publishMacosArm64PublicationToBuildRepoRepository
+            :publishMacosArm64PublicationToBuildRepoRepository \
+            :skiko-ganesh:publishMacosX64PublicationToBuildRepoRepository \
+            :skiko-ganesh:publishMacosArm64PublicationToBuildRepoRepository \
+            :skiko-platform:publishMacosX64PublicationToBuildRepoRepository \
+            :skiko-platform:publishMacosArm64PublicationToBuildRepoRepository
 
       - uses: actions/upload-artifact@v4
         name: Stage macOS Maven repository
@@ -272,28 +284,32 @@ jobs:
         run: |
           set -euo pipefail
           group_path='dev/brahmkshatriya/skiko'
-          for module in skiko skiko-linuxx64 skiko-linuxarm64 skiko-mingwx64 skiko-macosx64 skiko-macosarm64; do
-            module_dir="skiko/build/repo/$group_path/$module/$RELEASE_VERSION"
-            test -d "$module_dir"
-            test -s "$module_dir/$module-$RELEASE_VERSION.pom"
-            test -s "$module_dir/$module-$RELEASE_VERSION.pom.asc"
-            test -s "$module_dir/$module-$RELEASE_VERSION.module"
-            test -s "$module_dir/$module-$RELEASE_VERSION.module.asc"
-            if [[ "$module" == skiko ]]; then
-              test -s "$module_dir/$module-$RELEASE_VERSION.jar"
-              test -s "$module_dir/$module-$RELEASE_VERSION.jar.asc"
-            else
-              test -s "$module_dir/$module-$RELEASE_VERSION.klib"
-              test -s "$module_dir/$module-$RELEASE_VERSION.klib.asc"
-            fi
-          done
-          root_module="skiko/build/repo/$group_path/skiko/$RELEASE_VERSION/skiko-$RELEASE_VERSION.module"
+          platform_suffixes=(linuxx64 linuxarm64 mingwx64 macosx64 macosarm64)
           expected_targets=$'linux_arm64\nlinux_x64\nmacos_arm64\nmacos_x64\nmingw_x64'
-          actual_targets="$(jq -r '.variants[].attributes["org.jetbrains.kotlin.native.target"] // empty' "$root_module" | sort -u)"
-          test "$actual_targets" = "$expected_targets"
-          test "$(jq '[.variants[] | select(.name | startswith("awt"))] | length' "$root_module")" -eq 0
-          for module in skiko-linuxx64 skiko-linuxarm64 skiko-mingwx64 skiko-macosx64 skiko-macosarm64; do
-            test "$(jq --arg module "$module" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -gt 0
+          for root in skiko skiko-ganesh skiko-platform; do
+            modules=("$root")
+            for suffix in "${platform_suffixes[@]}"; do
+              modules+=("$root-$suffix")
+            done
+            for module in "${modules[@]}"; do
+              module_dir="skiko/build/repo/$group_path/$module/$RELEASE_VERSION"
+              extension=klib
+              if [[ "$module" == "$root" ]]; then
+                extension=jar
+              fi
+              for required in pom module "$extension"; do
+                file="$module_dir/$module-$RELEASE_VERSION.$required"
+                test -s "$file"
+                test -s "$file.asc"
+              done
+            done
+            root_module="skiko/build/repo/$group_path/$root/$RELEASE_VERSION/$root-$RELEASE_VERSION.module"
+            actual_targets="$(jq -r '.variants[].attributes["org.jetbrains.kotlin.native.target"] // empty' "$root_module" | sort -u)"
+            test "$actual_targets" = "$expected_targets"
+            test "$(jq '[.variants[] | select(.name | startswith("awt"))] | length' "$root_module")" -eq 0
+            for suffix in "${platform_suffixes[@]}"; do
+              test "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -gt 0
+            done
           done
           windows_dir="skiko/build/repo/$group_path/skiko-mingwx64/$RELEASE_VERSION"
           test -s "$windows_dir/skiko-mingwx64-$RELEASE_VERSION-icudtl.dat"
