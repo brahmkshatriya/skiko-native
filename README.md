@@ -8,7 +8,7 @@ This fork adds Kotlin/Native desktop support for Linux, Windows, and macOS. Nati
 do not require a JVM at runtime. The desktop-native modules use the `dev.brahmkshatriya.skiko`
 Maven group.
 
-This checkout tracks upstream Skiko `v0.158.0-alpha02` at `aca50624d806`, with Skia
+This checkout tracks upstream Skiko `v0.158.0` at `f2830afd64db`, with Skia
 `m158-d136e95b7c` and Kotlin `2.4.20`. It retains the fork's
 Linux, Windows, and macOS native backends. Use Kotlin `2.4.20` for native consumers of
 this build.
@@ -246,7 +246,7 @@ kotlin {
     macosArm64()
 
     sourceSets.commonMain.dependencies {
-        implementation("dev.brahmkshatriya.skiko:skiko-platform:0.158.0-alpha02")
+        implementation("dev.brahmkshatriya.skiko:skiko-platform:0.158.0")
     }
 }
 ```
@@ -302,7 +302,7 @@ Windows applications using text shaping must place the matching `icudtl.dat` bes
 The `skiko-mingwx64` publication provides it through the `icudtl` classifier:
 
 ```text
-dev.brahmkshatriya.skiko:skiko-mingwx64:0.158.0-alpha02:icudtl@dat
+dev.brahmkshatriya.skiko:skiko-mingwx64:0.158.0:icudtl@dat
 ```
 
 Application packagers must also include any DLLs directly imported by their final executable or

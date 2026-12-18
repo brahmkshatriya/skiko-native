@@ -118,7 +118,9 @@ jobs:
             :skiko-ganesh:publishLinuxArm64PublicationToBuildRepoRepository \
             :skiko-platform:publishKotlinMultiplatformPublicationToBuildRepoRepository \
             :skiko-platform:publishLinuxX64PublicationToBuildRepoRepository \
-            :skiko-platform:publishLinuxArm64PublicationToBuildRepoRepository
+            :skiko-platform:publishLinuxArm64PublicationToBuildRepoRepository \
+            :skiko-gpu:publishKotlinMultiplatformPublicationToBuildRepoRepository \
+            :skiko-ganesh-gpu-provider:publishKotlinMultiplatformPublicationToBuildRepoRepository
 
       - uses: actions/upload-artifact@v4
         name: Stage Linux Maven repository
@@ -249,7 +251,11 @@ jobs:
             :skiko-ganesh:publishMacosX64PublicationToBuildRepoRepository \
             :skiko-ganesh:publishMacosArm64PublicationToBuildRepoRepository \
             :skiko-platform:publishMacosX64PublicationToBuildRepoRepository \
-            :skiko-platform:publishMacosArm64PublicationToBuildRepoRepository
+            :skiko-platform:publishMacosArm64PublicationToBuildRepoRepository \
+            :skiko-gpu:publishMacosX64PublicationToBuildRepoRepository \
+            :skiko-gpu:publishMacosArm64PublicationToBuildRepoRepository \
+            :skiko-ganesh-gpu-provider:publishMacosX64PublicationToBuildRepoRepository \
+            :skiko-ganesh-gpu-provider:publishMacosArm64PublicationToBuildRepoRepository
 
       - uses: actions/upload-artifact@v4
         name: Stage macOS Maven repository
@@ -308,6 +314,32 @@ jobs:
             test "$actual_targets" = "$expected_targets"
             test "$(jq '[.variants[] | select(.name | startswith("awt"))] | length' "$root_module")" -eq 0
             for suffix in "${platform_suffixes[@]}"; do
+              test "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -gt 0
+            done
+          done
+          mac_suffixes=(macosx64 macosarm64)
+          expected_mac_targets=$'macos_arm64\nmacos_x64'
+          for root in skiko-gpu skiko-ganesh-gpu-provider; do
+            modules=("$root")
+            for suffix in "${mac_suffixes[@]}"; do
+              modules+=("$root-$suffix")
+            done
+            for module in "${modules[@]}"; do
+              module_dir="skiko/build/repo/$group_path/$module/$RELEASE_VERSION"
+              extension=klib
+              if [[ "$module" == "$root" ]]; then
+                extension=jar
+              fi
+              for required in pom module "$extension"; do
+                file="$module_dir/$module-$RELEASE_VERSION.$required"
+                test -s "$file"
+                test -s "$file.asc"
+              done
+            done
+            root_module="skiko/build/repo/$group_path/$root/$RELEASE_VERSION/$root-$RELEASE_VERSION.module"
+            actual_targets="$(jq -r '.variants[].attributes["org.jetbrains.kotlin.native.target"] // empty' "$root_module" | sort -u)"
+            test "$actual_targets" = "$expected_mac_targets"
+            for suffix in "${mac_suffixes[@]}"; do
               test "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -gt 0
             done
           done
