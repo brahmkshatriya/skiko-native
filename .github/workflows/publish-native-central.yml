@@ -289,6 +289,12 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
+          require_file() {
+            if [[ ! -s "$1" ]]; then
+              echo "Missing or empty artifact: $1" >&2
+              exit 1
+            fi
+          }
           group_path='dev/brahmkshatriya/skiko'
           platform_suffixes=(linuxx64 linuxarm64 mingwx64 macosx64 macosarm64)
           expected_targets=$'linux_arm64\nlinux_x64\nmacos_arm64\nmacos_x64\nmingw_x64'
@@ -305,16 +311,25 @@ jobs:
               fi
               for required in pom module "$extension"; do
                 file="$module_dir/$module-$RELEASE_VERSION.$required"
-                test -s "$file"
-                test -s "$file.asc"
+                require_file "$file"
+                require_file "$file.asc"
               done
             done
             root_module="skiko/build/repo/$group_path/$root/$RELEASE_VERSION/$root-$RELEASE_VERSION.module"
             actual_targets="$(jq -r '.variants[].attributes["org.jetbrains.kotlin.native.target"] // empty' "$root_module" | sort -u)"
-            test "$actual_targets" = "$expected_targets"
-            test "$(jq '[.variants[] | select(.name | startswith("awt"))] | length' "$root_module")" -eq 0
+            if [[ "$actual_targets" != "$expected_targets" ]]; then
+              echo "Unexpected targets in $root_module: got '$actual_targets', expected '$expected_targets'" >&2
+              exit 1
+            fi
+            if [[ "$(jq '[.variants[] | select(.name | startswith("awt"))] | length' "$root_module")" -ne 0 ]]; then
+              echo "Unexpected awt variants in $root_module" >&2
+              exit 1
+            fi
             for suffix in "${platform_suffixes[@]}"; do
-              test "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -gt 0
+              if [[ "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -le 0 ]]; then
+                echo "Missing available-at variant for $root-$suffix in $root_module" >&2
+                exit 1
+              fi
             done
           done
           mac_suffixes=(macosx64 macosarm64)
@@ -332,20 +347,26 @@ jobs:
               fi
               for required in pom module "$extension"; do
                 file="$module_dir/$module-$RELEASE_VERSION.$required"
-                test -s "$file"
-                test -s "$file.asc"
+                require_file "$file"
+                require_file "$file.asc"
               done
             done
             root_module="skiko/build/repo/$group_path/$root/$RELEASE_VERSION/$root-$RELEASE_VERSION.module"
             actual_targets="$(jq -r '.variants[].attributes["org.jetbrains.kotlin.native.target"] // empty' "$root_module" | sort -u)"
-            test "$actual_targets" = "$expected_mac_targets"
+            if [[ "$actual_targets" != "$expected_mac_targets" ]]; then
+              echo "Unexpected targets in $root_module: got '$actual_targets', expected '$expected_mac_targets'" >&2
+              exit 1
+            fi
             for suffix in "${mac_suffixes[@]}"; do
-              test "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -gt 0
+              if [[ "$(jq --arg module "$root-$suffix" '[.variants[] | select(."available-at".module == $module)] | length' "$root_module")" -le 0 ]]; then
+                echo "Missing available-at variant for $root-$suffix in $root_module" >&2
+                exit 1
+              fi
             done
           done
           windows_dir="skiko/build/repo/$group_path/skiko-mingwx64/$RELEASE_VERSION"
-          test -s "$windows_dir/skiko-mingwx64-$RELEASE_VERSION-icudtl.dat"
-          test -s "$windows_dir/skiko-mingwx64-$RELEASE_VERSION-icudtl.dat.asc"
+          require_file "$windows_dir/skiko-mingwx64-$RELEASE_VERSION-icudtl.dat"
+          require_file "$windows_dir/skiko-mingwx64-$RELEASE_VERSION-icudtl.dat.asc"
 
       - uses: actions/upload-artifact@v4
         name: Upload complete Maven repository

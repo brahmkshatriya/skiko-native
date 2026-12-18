@@ -102,10 +102,13 @@ gpuProjectContext.declarePublications()
 configureNativeRootPublication()
 
 val mavenCentral = MavenCentralProperties(project)
-if (skiko.isTeamcityCIBuild || mavenCentral.signArtifacts) {
+val hasLegacySigningKey = providers.gradleProperty("signing.secretKeyRingFile").isPresent
+if (skiko.isTeamcityCIBuild || mavenCentral.signArtifacts || hasLegacySigningKey) {
     signing {
         sign(publishing.publications)
-        useInMemoryPgpKeys(mavenCentral.signArtifactsKey.get(), mavenCentral.signArtifactsPassword.get())
+        if (mavenCentral.signArtifacts) {
+            useInMemoryPgpKeys(mavenCentral.signArtifactsKey.get(), mavenCentral.signArtifactsPassword.get())
+        }
     }
     configureSignAndPublishDependencies()
 }
