@@ -1,3 +1,4 @@
+#include <cstring>
 #include <iostream>
 #include "SkFont.h"
 #include "SkPath.h"
@@ -217,16 +218,22 @@ SKIKO_EXPORT KShort org_jetbrains_skia_Font__1nGetUTF32Glyph
 
 SKIKO_EXPORT KInt org_jetbrains_skia_Font__1nGetStringGlyphsCount
   (KNativePointer ptr, char* str, KInt len) {
+  (void)len;
+  if (str == nullptr) return 0;
   SkFont* instance = reinterpret_cast<SkFont*>(ptr);
-  return instance->countText(str, len * sizeof(KChar), SkTextEncoding::kUTF16);
+  return instance->countText(str, std::strlen(str), SkTextEncoding::kUTF8);
 }
 
 SKIKO_EXPORT void org_jetbrains_skia_Font__1nMeasureText
   (KNativePointer ptr, KInteropPointer str, KInt len, KNativePointer paintPtr, KFloat* res) {
+    (void)len;
     SkFont* instance = reinterpret_cast<SkFont*>(ptr);
     SkPaint* paint = reinterpret_cast<SkPaint*>(paintPtr);
-    SkRect bounds;
-    instance->measureText(str, len * sizeof(KChar), SkTextEncoding::kUTF16, &bounds, paint);
+    SkRect bounds = SkRect::MakeEmpty();
+    if (str != nullptr) {
+        const char* utf8 = reinterpret_cast<const char*>(str);
+        instance->measureText(utf8, std::strlen(utf8), SkTextEncoding::kUTF8, &bounds, paint);
+    }
 
     res[0] = bounds.left();
     res[1] = bounds.top();
@@ -237,9 +244,11 @@ SKIKO_EXPORT void org_jetbrains_skia_Font__1nMeasureText
 
 SKIKO_EXPORT KFloat org_jetbrains_skia_Font__1nMeasureTextWidth
   (KNativePointer ptr, char* str, KInt len, KNativePointer paintPtr) {
+    (void)len;
+    if (str == nullptr) return 0;
     SkFont* instance = reinterpret_cast<SkFont*>(ptr);
     SkPaint* paint = reinterpret_cast<SkPaint*>(paintPtr);
-    return instance->measureText(str, len * sizeof(KChar), SkTextEncoding::kUTF16, nullptr, paint);
+    return instance->measureText(str, std::strlen(str), SkTextEncoding::kUTF8, nullptr, paint);
 }
 
 
