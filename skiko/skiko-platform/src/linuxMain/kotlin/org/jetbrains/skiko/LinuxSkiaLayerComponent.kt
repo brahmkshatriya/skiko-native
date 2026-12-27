@@ -56,7 +56,29 @@ interface LinuxSkiaLayerComponent {
     /** Returns whether the requested presentation interval was accepted. */
     fun setOpenGlSwapInterval(interval: Int): Boolean
 
+    /**
+     * Queries the current OpenGL back-buffer age (`EGL_BUFFER_AGE_EXT` / `GLX_BACK_BUFFER_AGE_EXT`).
+     *
+     * Returns `0` when the buffer contents are undefined or buffer age is unsupported, `1` when
+     * the back buffer contains the previously presented frame, `2` for two frames ago, and so on.
+     */
+    fun queryOpenGlBufferAge(): Int = 0
+
+    /**
+     * Optional pre-draw damage hint (`EGL_KHR_partial_update` `eglSetDamageRegionKHR`) using flat
+     * `[x, y, width, height, ...]` top-left physical-pixel rectangles.
+     */
+    fun setOpenGlDamageRegion(rects: IntArray?, rectCount: Int, surfaceHeight: Int) = Unit
+
     fun swapOpenGlBuffers()
+
+    /**
+     * Swaps the OpenGL buffers while optionally reporting flat `[x, y, width, height, ...]`
+     * top-left physical-pixel damage rectangles for the current frame.
+     */
+    fun swapOpenGlBuffers(damageRects: IntArray?, rectCount: Int, surfaceHeight: Int) {
+        swapOpenGlBuffers()
+    }
 
     fun deleteOpenGlContext(context: NativePointer)
 
@@ -83,6 +105,21 @@ interface LinuxSkiaLayerComponent {
         rowBytes: Int,
     ) {
         error("The Linux SkiaLayer host does not support software presentation")
+    }
+
+    /**
+     * Presents premultiplied native N32 pixels while optionally limiting texture upload to flat
+     * `[x, y, width, height, ...]` top-left physical-pixel damage rectangles.
+     */
+    fun presentSoftwareFrame(
+        pixels: NativePointer,
+        width: Int,
+        height: Int,
+        rowBytes: Int,
+        damageRects: IntArray?,
+        rectCount: Int,
+    ) {
+        presentSoftwareFrame(pixels, width, height, rowBytes)
     }
 
     /** Releases resources allocated by [beginSoftwareRendering]. */

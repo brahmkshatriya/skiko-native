@@ -410,6 +410,47 @@ class RenderNodeTest {
         context.close()
     }
 
+    @Test
+    fun clippedOutRenderNodeIsQuickRejected() {
+        val context = RenderNodeContext(snapshotCache = false)
+        val node = RenderNode(context)
+        val surface = Surface.makeRasterN32Premul(64, 64)
+
+        var drawCalls = 0
+        val content = object : Drawable() {
+            override fun onDraw(canvas: Canvas?) {
+                drawCalls++
+                canvas?.drawRect(Rect.makeWH(20f, 20f), Paint().apply { color = Color.RED })
+            }
+
+            override fun onGetBounds() = Rect.makeWH(20f, 20f)
+        }
+        node.bounds = Rect.makeXYWH(40f, 40f, 20f, 20f)
+        node.clip = true
+        node.beginRecording().drawDrawable(content)
+        node.endRecording()
+
+        // Disjoint clip rect: the clipped node must be rejected without invoking content.onDraw.
+        val canvas = surface.canvas
+        canvas.save()
+        canvas.clipRect(Rect.makeXYWH(0f, 0f, 16f, 16f))
+        node.drawInto(canvas)
+        canvas.restore()
+        assertEquals(0, drawCalls)
+
+        // Overlapping clip rect: content must draw normally.
+        canvas.save()
+        canvas.clipRect(Rect.makeXYWH(32f, 32f, 32f, 32f))
+        node.drawInto(canvas)
+        canvas.restore()
+        assertEquals(1, drawCalls)
+
+        surface.close()
+        node.close()
+        content.close()
+        context.close()
+    }
+
     // The nodes a test builds, the surface they draw into and the pixels that come out.
     // Everything created here is closed even when an assertion fails partway through.
     private class RenderScope(val context: RenderNodeContext, val surface: Surface) {

@@ -12,5 +12,13 @@ internal interface MacosNativeRenderer {
         block: (Canvas) -> Unit,
     ): Boolean
 
+    fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
+    ): Boolean = render(width, height, waitForVsync) { canvas -> draw(canvas, 0) }
+
     fun close()
 }

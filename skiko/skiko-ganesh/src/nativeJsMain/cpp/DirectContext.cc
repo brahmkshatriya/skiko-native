@@ -2,6 +2,10 @@
 #include "ganesh/gl/GrGLInterface.h"
 #include "common.h"
 #include "ganesh/gl/GrGLDirectContext.h" // TODO: skia update: check if it's correct
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
+#include "ganesh/gl/GrGLAssembleInterface.h"
+#endif
 
 #ifdef SK_METAL
 #include "ganesh/mtl/GrMtlBackendContext.h"
@@ -22,9 +26,82 @@
 #include "VulkanMemoryAllocators.hh"
 #endif // SK_VULKAN
 
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace {
+using SkikoEglGetCurrentContextFn = void* (*)();
+using SkikoEglGetProcAddressFn = GrGLFuncPtr (*)(const char*);
+using SkikoGlxGetCurrentContextFn = void* (*)();
+using SkikoGlxGetProcAddressFn = GrGLFuncPtr (*)(const unsigned char*);
+
+static GrGLFuncPtr skikoEglGetProc(void* ctx, const char* name) {
+    auto fn = reinterpret_cast<SkikoEglGetProcAddressFn>(ctx);
+    return fn ? fn(name) : nullptr;
+}
+
+static GrGLFuncPtr skikoGlxGetProc(void* ctx, const char* name) {
+    auto fn = reinterpret_cast<SkikoGlxGetProcAddressFn>(ctx);
+    return fn ? fn(reinterpret_cast<const unsigned char*>(name)) : nullptr;
+}
+
+static sk_sp<GrDirectContext> makeLinuxDynamicGLDirectContext() {
+    if (void* egl = dlopen("libEGL.so.1", RTLD_LAZY | RTLD_LOCAL)) {
+        auto getCtx = reinterpret_cast<SkikoEglGetCurrentContextFn>(dlsym(egl, "eglGetCurrentContext"));
+        auto getProc = reinterpret_cast<SkikoEglGetProcAddressFn>(dlsym(egl, "eglGetProcAddress"));
+        if (getCtx && getProc && getCtx() != nullptr) {
+            sk_sp<const GrGLInterface> iface = GrGLMakeAssembledInterface(
+                reinterpret_cast<void*>(getProc), skikoEglGetProc);
+            if (iface) return GrDirectContexts::MakeGL(iface);
+        }
+    }
+    void* glx = dlopen("libGLX.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!glx) glx = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (glx) {
+        auto getCtx = reinterpret_cast<SkikoGlxGetCurrentContextFn>(dlsym(glx, "glXGetCurrentContext"));
+        auto getProc = reinterpret_cast<SkikoGlxGetProcAddressFn>(dlsym(glx, "glXGetProcAddress"));
+        if (!getProc) {
+            getProc = reinterpret_cast<SkikoGlxGetProcAddressFn>(dlsym(glx, "glXGetProcAddressARB"));
+        }
+        if (getCtx && getProc && getCtx() != nullptr) {
+            sk_sp<const GrGLInterface> iface = GrGLMakeAssembledInterface(
+                reinterpret_cast<void*>(getProc), skikoGlxGetProc);
+            if (iface) return GrDirectContexts::MakeGL(iface);
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+// libskia_static.a's GrGLMakeNativeInterface fallback references glXGetCurrentContext and
+// glXGetProcAddress even when callers supply an explicit GrGLInterface via EGL/SDL. Provide
+// hidden dlopen-backed trampolines so Linux native binaries can link -lOpenGL without pulling
+// libGL.so.1 -> libGLX.so.0 -> libX11.so.6 into DT_NEEDED on Wayland-only systems.
+extern "C" __attribute__((visibility("hidden"))) void* glXGetCurrentContext(void) {
+    void* glx = dlopen("libGLX.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!glx) glx = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!glx) return nullptr;
+    auto fn = reinterpret_cast<SkikoGlxGetCurrentContextFn>(dlsym(glx, "glXGetCurrentContext"));
+    return fn ? fn() : nullptr;
+}
+
+extern "C" __attribute__((visibility("hidden"))) GrGLFuncPtr glXGetProcAddress(
+    const unsigned char* procName
+) {
+    void* glx = dlopen("libGLX.so.0", RTLD_LAZY | RTLD_LOCAL);
+    if (!glx) glx = dlopen("libGL.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!glx) return nullptr;
+    auto fn = reinterpret_cast<SkikoGlxGetProcAddressFn>(dlsym(glx, "glXGetProcAddress"));
+    if (!fn) fn = reinterpret_cast<SkikoGlxGetProcAddressFn>(dlsym(glx, "glXGetProcAddressARB"));
+    return fn ? fn(procName) : nullptr;
+}
+#endif
+
 SKIKO_EXPORT KNativePointer org_jetbrains_skia_DirectContext__1nMakeGL
   () {
+#if defined(__linux__) && !defined(__ANDROID__)
+    return static_cast<KNativePointer>(makeLinuxDynamicGLDirectContext().release());
+#else
     return static_cast<KNativePointer>(GrDirectContexts::MakeGL().release());
+#endif
 }
 
 SKIKO_EXPORT KNativePointer org_jetbrains_skia_DirectContext__1nMakeGLWithInterface

@@ -91,6 +91,24 @@ internal class LinuxOpenGLRenderer(
         waitForVsync: Boolean,
         block: (Canvas) -> Unit,
     ) {
+        renderFrame(
+            width = width,
+            height = height,
+            waitForVsync = waitForVsync,
+            preserveBackBuffer = false,
+        ) { canvas, _ ->
+            block(canvas)
+            null
+        }
+    }
+
+    override fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
+    ) {
         makeCurrent()
         val shouldWaitForVsync = properties.isVsyncEnabled && waitForVsync
         val platformVsyncEnabled =
@@ -102,12 +120,21 @@ internal class LinuxOpenGLRenderer(
         ) {
             frameLimiter.awaitNextFrame(component.displayRefreshRate)
         }
-        ensureSurface(width, height)
+        val surfaceRecreated = ensureSurface(width, height)
         val skiaSurface = checkNotNull(surface)
-        skiaSurface.canvas.clear(if (component.transparency) Color.TRANSPARENT else Color.BLACK)
-        block(skiaSurface.canvas)
+        val bufferAge =
+            if (preserveBackBuffer && !surfaceRecreated) {
+                component.queryOpenGlBufferAge().coerceAtLeast(0)
+            } else {
+                0
+            }
+        if (!preserveBackBuffer) {
+            skiaSurface.canvas.clear(if (component.transparency) Color.TRANSPARENT else Color.BLACK)
+        }
+        val damageRects = draw(skiaSurface.canvas, bufferAge)
         skiaSurface.flushAndSubmit()
-        component.swapOpenGlBuffers()
+        val rectCount = if (damageRects != null) damageRects.size / 4 else 0
+        component.swapOpenGlBuffers(damageRects, rectCount, height)
     }
 
     fun makeCurrent() {
@@ -172,9 +199,9 @@ internal class LinuxOpenGLRenderer(
         return bitmap
     }
 
-    private fun ensureSurface(newWidth: Int, newHeight: Int) {
+    private fun ensureSurface(newWidth: Int, newHeight: Int): Boolean {
         require(newWidth > 0 && newHeight > 0)
-        if (surface != null && width == newWidth && height == newHeight) return
+        if (surface != null && width == newWidth && height == newHeight) return false
 
         surface?.close()
         surface = null
@@ -201,6 +228,7 @@ internal class LinuxOpenGLRenderer(
                 colorSpace = ColorSpace.sRGB,
                 surfaceProps = SurfaceProps(pixelGeometry = component.pixelGeometry),
             ) ?: throw RenderException("Skia could not wrap the OpenGL framebuffer")
+        return true
     }
 
     override fun isContextLost(): Boolean =

@@ -3,9 +3,11 @@
 package org.jetbrains.skiko
 
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.rawValue
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
@@ -104,6 +106,9 @@ internal class WindowsDirect3DRenderer(
     private var sourceWidth = 0
     private var sourceHeight = 0
     private var lastRenderedBufferIndex = -1
+    private var frameSerial = 1L
+    private val bufferFrameSerial = LongArray(effectiveFrameBufferCount) { -1L }
+    private var preservesBackBuffers = false
     private var closed = false
     private var contextFailed = false
 
@@ -174,6 +179,24 @@ internal class WindowsDirect3DRenderer(
         waitForVsync: Boolean,
         block: (Canvas) -> Unit,
     ) {
+        renderFrame(
+            width = width,
+            height = height,
+            waitForVsync = waitForVsync,
+            preserveBackBuffer = false,
+        ) { canvas, _ ->
+            block(canvas)
+            null
+        }
+    }
+
+    override fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
+    ) {
         checkRendererOpen()
         val targetSize =
             direct3DRenderTargetSize(
@@ -182,18 +205,38 @@ internal class WindowsDirect3DRenderer(
                 requestedWidth = width,
                 requestedHeight = height,
             )
+        val sourceSizeChanged = sourceWidth != width || sourceHeight != height
+        if (sourceSizeChanged) {
+            bufferFrameSerial.fill(-1L)
+        }
         val bufferIndex = acquireSurface(targetSize.width, targetSize.height)
         val surface = checkNotNull(surfaces[bufferIndex])
         val canvas = surface.canvas
-        // Clear the full capacity so newly exposed spare pixels never contain an older layout.
-        canvas.clear(Color.TRANSPARENT)
+        val previousSerial = bufferFrameSerial[bufferIndex]
+        val bufferAge =
+            if (
+                preserveBackBuffer &&
+                    preservesBackBuffers &&
+                    !sourceSizeChanged &&
+                    previousSerial > 0L
+            ) {
+                val age = (frameSerial - previousSerial).toInt()
+                if (age in 1..effectiveFrameBufferCount) age else 0
+            } else {
+                0
+            }
+        if (!preserveBackBuffer || bufferAge == 0) {
+            // Clear the full capacity so newly exposed spare pixels never contain an older layout.
+            canvas.clear(Color.TRANSPARENT)
+        }
+        val damageRects: IntArray?
         val saveCount = canvas.save()
         try {
             // The swap-chain buffers retain spare capacity so ordinary window resizes only change
             // the visible source rectangle. Keep Compose and Skia in the same pixel coordinate
             // space and clip work outside the current client area.
             canvas.clipRect(Rect.makeWH(width.toFloat(), height.toFloat()))
-            block(canvas)
+            damageRects = draw(canvas, bufferAge)
         } finally {
             canvas.restoreToCount(saveCount)
         }
@@ -203,16 +246,36 @@ internal class WindowsDirect3DRenderer(
         // while Compose is still drawing the new size.
         setSourceSize(width, height)
 
-        val result =
-            windowsDirect3DPresent(
-                nativeDevice,
-                waitForVsync && properties.isVsyncEnabled,
-            )
+        val result = presentFrame(waitForVsync && properties.isVsyncEnabled, bufferAge, damageRects, width, height)
         if (result < 0) {
             contextFailed = windowsDirect3DIsDeviceLost(nativeDevice)
             throw RenderException("Direct3D Present failed (${formatHResult(result)})")
         }
+        bufferFrameSerial[bufferIndex] = frameSerial++
         lastRenderedBufferIndex = bufferIndex
+    }
+
+    private fun presentFrame(
+        waitForVsync: Boolean,
+        bufferAge: Int,
+        damageRects: IntArray?,
+        presentWidth: Int,
+        presentHeight: Int,
+    ): Int {
+        val rectCount = if (bufferAge > 0 && damageRects != null) damageRects.size / 4 else 0
+        if (rectCount <= 0 || damageRects == null) {
+            return windowsDirect3DPresent(nativeDevice, waitForVsync)
+        }
+        return damageRects.usePinned { pinned ->
+            windowsDirect3DPresentWithDamage(
+                handle = nativeDevice,
+                waitForVsync = waitForVsync,
+                rects = pinned.addressOf(0).rawValue,
+                rectCount = rectCount,
+                sourceWidth = presentWidth,
+                sourceHeight = presentHeight,
+            )
+        }
     }
 
     override fun snapshot(width: Int, height: Int): Bitmap {
@@ -341,6 +404,8 @@ internal class WindowsDirect3DRenderer(
         sourceWidth = 0
         sourceHeight = 0
         lastRenderedBufferIndex = -1
+        bufferFrameSerial.fill(-1L)
+        preservesBackBuffers = windowsDirect3DPreservesBackBuffers(nativeDevice)
     }
 
     override fun isContextLost(): Boolean {
@@ -470,6 +535,19 @@ private external fun windowsDirect3DCurrentBufferIndex(handle: NativePointer): I
 
 @ExternalSymbolName("skiko_windows_d3d_present")
 private external fun windowsDirect3DPresent(handle: NativePointer, waitForVsync: Boolean): Int
+
+@ExternalSymbolName("skiko_windows_d3d_present_with_damage")
+private external fun windowsDirect3DPresentWithDamage(
+    handle: NativePointer,
+    waitForVsync: Boolean,
+    rects: NativePointer,
+    rectCount: Int,
+    sourceWidth: Int,
+    sourceHeight: Int,
+): Int
+
+@ExternalSymbolName("skiko_windows_d3d_preserves_back_buffers")
+private external fun windowsDirect3DPreservesBackBuffers(handle: NativePointer): Boolean
 
 @ExternalSymbolName("skiko_windows_d3d_transparency_supported")
 private external fun windowsDirect3DTransparencySupported(handle: NativePointer): Boolean

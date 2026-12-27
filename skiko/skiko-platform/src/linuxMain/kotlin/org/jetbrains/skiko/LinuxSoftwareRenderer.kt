@@ -32,6 +32,7 @@ internal class LinuxSoftwareRenderer(
     private var surface: Surface? = null
     private var width = 0
     private var height = 0
+    private var hasValidContents = false
     private var closed = false
 
     override fun render(
@@ -40,13 +41,36 @@ internal class LinuxSoftwareRenderer(
         waitForVsync: Boolean,
         block: (Canvas) -> Unit,
     ) {
+        renderFrame(
+            width = width,
+            height = height,
+            waitForVsync = waitForVsync,
+            preserveBackBuffer = false,
+        ) { canvas, _ ->
+            block(canvas)
+            null
+        }
+    }
+
+    override fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
+    ) {
         check(!closed) { "Renderer is closed" }
-        ensureSurface(width, height)
+        val recreated = ensureSurface(width, height)
         val rasterSurface = checkNotNull(surface)
-        rasterSurface.canvas.clear(if (component.transparency) Color.TRANSPARENT else Color.BLACK)
-        block(rasterSurface.canvas)
+        val bufferAge = if (preserveBackBuffer && !recreated && hasValidContents) 1 else 0
+        if (!preserveBackBuffer) {
+            rasterSurface.canvas.clear(if (component.transparency) Color.TRANSPARENT else Color.BLACK)
+        }
+        val damageRects = draw(rasterSurface.canvas, bufferAge)
+        hasValidContents = true
         val pixels = checkNotNull(pixmap)
-        component.presentSoftwareFrame(pixels.addr, width, height, pixels.rowBytes)
+        val rectCount = if (damageRects != null) damageRects.size / 4 else 0
+        component.presentSoftwareFrame(pixels.addr, width, height, pixels.rowBytes, damageRects, rectCount)
     }
 
     override fun snapshot(width: Int, height: Int): Bitmap {
@@ -63,9 +87,9 @@ internal class LinuxSoftwareRenderer(
         return result
     }
 
-    private fun ensureSurface(newWidth: Int, newHeight: Int) {
+    private fun ensureSurface(newWidth: Int, newHeight: Int): Boolean {
         require(newWidth > 0 && newHeight > 0)
-        if (surface != null && width == newWidth && height == newHeight) return
+        if (surface != null && width == newWidth && height == newHeight) return false
 
         closeSurface()
         width = newWidth
@@ -82,6 +106,7 @@ internal class LinuxSoftwareRenderer(
                 pixmap = checkNotNull(pixmap),
                 surfaceProps = SurfaceProps(pixelGeometry = component.pixelGeometry),
             )
+        return true
     }
 
     override fun close(contextLost: Boolean) {
@@ -92,6 +117,7 @@ internal class LinuxSoftwareRenderer(
     }
 
     private fun closeSurface() {
+        hasValidContents = false
         surface?.close()
         surface = null
         pixmap?.close()

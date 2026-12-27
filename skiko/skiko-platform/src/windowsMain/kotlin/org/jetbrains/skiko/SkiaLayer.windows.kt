@@ -257,20 +257,36 @@ actual open class SkiaLayer(
     /** Renders one pending frame on the thread that owns the attached HWND. */
     @InternalSkikoApi
     fun render(force: Boolean = false): Boolean {
+        val delegate = renderDelegateReference.load() ?: return false
+        return renderFrame(force = force, preserveBackBuffer = false) { canvas, width, height, _ ->
+            delegate.onRender(canvas, width, height, currentNanoTime())
+            null
+        }
+    }
+
+    /**
+     * Renders one pending frame with native back-buffer age awareness and optional dirty-rect
+     * presentation (`DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL` + `Present1` on Direct3D 12).
+     */
+    @InternalSkikoApi
+    fun renderFrame(
+        force: Boolean = false,
+        preserveBackBuffer: Boolean = true,
+        draw: (canvas: Canvas, width: Int, height: Int, bufferAge: Int) -> IntArray?,
+    ): Boolean {
         if (!rendering.compareAndSet(expectedValue = false, newValue = true)) return false
         val requestState = renderRequestState.exchange(0)
         try {
             if (!force && requestState and RENDER_REQUEST_PENDING == 0) return false
             val window = nativeWindow ?: return false
-            val delegate = renderDelegateReference.load() ?: return false
             val (width, height) = window.clientSize
             if (width <= 0 || height <= 0) return false
 
             val waitForVsync =
                 requestState and RENDER_REQUEST_UNTHROTTLED == 0
-            renderWithRecovery(width, height, waitForVsync) { canvas ->
+            renderWithRecovery(width, height, waitForVsync, preserveBackBuffer) { canvas, bufferAge ->
                 try {
-                    delegate.onRender(canvas, width, height, currentNanoTime())
+                    draw(canvas, width, height, bufferAge)
                 } catch (failure: Throwable) {
                     throw RenderDelegateFailure(failure)
                 }
@@ -352,7 +368,8 @@ actual open class SkiaLayer(
         width: Int,
         height: Int,
         waitForVsync: Boolean,
-        block: (Canvas) -> Unit,
+        preserveBackBuffer: Boolean,
+        draw: (Canvas, Int) -> IntArray?,
     ) {
         val previousContextRecoveryCount = contextRecoveryCount
         var activeRenderer = healthyRenderer()
@@ -369,7 +386,7 @@ actual open class SkiaLayer(
         var attemptSameApiRecreation = contextRecoveryCount == previousContextRecoveryCount
         while (true) {
             try {
-                renderFrame(activeRenderer, width, height, waitForVsync, block)
+                renderFrame(activeRenderer, width, height, waitForVsync, preserveBackBuffer, draw)
                 return
             } catch (failure: RenderDelegateFailure) {
                 throw failure
@@ -390,12 +407,13 @@ actual open class SkiaLayer(
         width: Int,
         height: Int,
         waitForVsync: Boolean,
-        block: (Canvas) -> Unit,
+        preserveBackBuffer: Boolean,
+        draw: (Canvas, Int) -> IntArray?,
     ) {
         val isFirstFrame = !firstFrameRendered
         if (isFirstFrame) deviceAnalytics?.beforeFirstFrameRender()
         deviceAnalytics?.beforeFrameRender()
-        renderer.render(width, height, waitForVsync, block)
+        renderer.renderFrame(width, height, waitForVsync, preserveBackBuffer, draw)
         fpsCounter?.tick()
         renderedFrameCount += 1
         firstFrameRendered = true

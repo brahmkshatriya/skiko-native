@@ -365,14 +365,44 @@ size_t RenderNode::onApproximateBytesUsed() {
 
 void RenderNode::onDraw(SkCanvas* canvas) {
     this->updateMatrix();
-    // Whatever records this draw inlines the node afresh, so its next change must be
-    // relayed to the observers again.
-    this->observersNotified = false;
 
     canvas->translate(this->bounds.left(), this->bounds.top());
     if (!this->matrixIdentity) {
         canvas->concat(this->transformMatrix);
     }
+
+    // Skip subtrees completely outside the current canvas clip (e.g., partial redraws)
+    // when no shadow or ImageFilter can paint outside the node's own bounds.
+    const bool boundsContainOutput =
+        this->shadowElevation <= 0.0f &&
+        !(this->layerPaint && this->layerPaint->getImageFilter());
+    if (boundsContainOutput) {
+        if (this->clip && this->clipOp == SkClipOp::kIntersect) {
+            SkRect cullBounds;
+            if (this->clipRect) {
+                cullBounds = *this->clipRect;
+            } else if (this->clipRRect) {
+                cullBounds = this->clipRRect->getBounds();
+            } else if (this->clipPath) {
+                cullBounds = this->clipPath->getBounds();
+            } else {
+                cullBounds = SkRect::MakeWH(this->bounds.width(), this->bounds.height());
+            }
+            if (canvas->quickReject(cullBounds)) {
+                return;
+            }
+        } else if (!this->clip && this->contentSnapshot) {
+            const SkRect snapshotBounds = this->contentSnapshot->cullRect();
+            if (snapshotBounds.isFinite() && snapshotBounds != UNKNOWN_BOUNDS &&
+                canvas->quickReject(snapshotBounds)) {
+                return;
+            }
+        }
+    }
+
+    // Whatever records this draw inlines the node afresh, so its next change must be
+    // relayed to the observers again.
+    this->observersNotified = false;
 
     if (this->shadowElevation > 0) {
         auto lightGeometry = this->context->getLightGeometry();

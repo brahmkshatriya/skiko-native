@@ -1,3 +1,4 @@
+#include <cmath>
 #include <iostream>
 #include "SkCanvas.h"
 #include "SkSurface.h"
@@ -99,6 +100,56 @@ SKIKO_EXPORT void org_jetbrains_skia_Canvas__1nDrawPath
     canvas->drawPath(*path, *paint);
 }
 
+static SkSamplingOptions resolveDrawImageRectSampling(
+    const SkCanvas* canvas,
+    const SkRect& src,
+    const SkRect& dst,
+    SkSamplingOptions sampling
+) {
+    if (canvas == nullptr || sampling.isAniso()) {
+        return sampling;
+    }
+    const bool isPlainLinear =
+        !sampling.useCubic &&
+        sampling.filter == SkFilterMode::kLinear &&
+        sampling.mipmap == SkMipmapMode::kNone;
+    if (!isPlainLinear && !sampling.useCubic) {
+        return sampling;
+    }
+
+    const float srcWidth = std::abs(src.width());
+    const float srcHeight = std::abs(src.height());
+    const float dstWidth = std::abs(dst.width());
+    const float dstHeight = std::abs(dst.height());
+    if (srcWidth <= 0.0f || srcHeight <= 0.0f || dstWidth <= 0.0f || dstHeight <= 0.0f) {
+        return sampling;
+    }
+
+    const SkMatrix matrix = canvas->getLocalToDeviceAs3x3();
+    if (matrix.hasPerspective()) {
+        return sampling;
+    }
+
+    const float localScaleX = dstWidth / srcWidth;
+    const float localScaleY = dstHeight / srcHeight;
+    const float sx = matrix.getScaleX() * localScaleX;
+    const float ky = matrix.getSkewY() * localScaleX;
+    const float kx = matrix.getSkewX() * localScaleY;
+    const float sy = matrix.getScaleY() * localScaleY;
+    const float scaleXSq = sx * sx + ky * ky;
+    const float scaleYSq = kx * kx + sy * sy;
+
+    // Plain linear (FilterQuality.Low) has no mipmaps and aliases when shrinking; leave a small
+    // tolerance below 1.0 so 1:1 draws with float rounding do not trigger mipmap allocation.
+    // Cubic resamplers (Mitchell / Catmull-Rom) use a fixed 4x4 kernel without mipmaps and
+    // alias once downscaling exceeds 2x (scale < 0.5).
+    const float thresholdSq = isPlainLinear ? (0.995f * 0.995f) : (0.5f * 0.5f);
+    if (scaleXSq < thresholdSq || scaleYSq < thresholdSq) {
+        return SkSamplingOptions(SkFilterMode::kLinear, SkMipmapMode::kLinear);
+    }
+    return sampling;
+}
+
 SKIKO_EXPORT void org_jetbrains_skia_Canvas__1nDrawImageRect
   (KNativePointer canvasPtr, KNativePointer imagePtr, KFloat sl, KFloat st, KFloat sr, KFloat sb, KFloat dl, KFloat dt, KFloat dr, KFloat db, KInt samplingModeVal1, KInt samplingModeVal2, KNativePointer paintPtr, KBoolean strict) {
     SkCanvas* canvas = reinterpret_cast<SkCanvas*>((canvasPtr));
@@ -107,7 +158,13 @@ SKIKO_EXPORT void org_jetbrains_skia_Canvas__1nDrawImageRect
     SkRect dst {dl, dt, dr, db};
     SkPaint* paint = reinterpret_cast<SkPaint*>((paintPtr));
     SkCanvas::SrcRectConstraint constraint = strict ? SkCanvas::SrcRectConstraint::kStrict_SrcRectConstraint : SkCanvas::SrcRectConstraint::kFast_SrcRectConstraint;
-    canvas->drawImageRect(image, src, dst, skija::SamplingMode::unpackFrom2Ints(samplingModeVal1, samplingModeVal2), paint, constraint);
+    SkSamplingOptions sampling = resolveDrawImageRectSampling(
+        canvas,
+        src,
+        dst,
+        skija::SamplingMode::unpackFrom2Ints(samplingModeVal1, samplingModeVal2)
+    );
+    canvas->drawImageRect(image, src, dst, sampling, paint, constraint);
 }
 
 SKIKO_EXPORT void org_jetbrains_skia_Canvas__1nDrawImageNine

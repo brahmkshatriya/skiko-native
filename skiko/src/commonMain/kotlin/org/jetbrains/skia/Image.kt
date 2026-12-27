@@ -4,12 +4,7 @@ import org.jetbrains.skia.impl.*
 import org.jetbrains.skia.impl.Library.Companion.staticLoad
 import org.jetbrains.skiko.InternalSkikoApi
 
-class Image internal constructor(
-    ptr: NativePointer,
-    private val sourceBitmap: Bitmap?,
-) : RefCnt(ptr), IHasImageInfo {
-    @InternalSkikoApi
-    constructor(ptr: NativePointer) : this(ptr, null)
+class Image @InternalSkikoApi constructor(ptr: NativePointer) : RefCnt(ptr), IHasImageInfo {
 
     companion object {
         /**
@@ -114,14 +109,12 @@ class Image internal constructor(
          *
          * @see [https://fiddle.skia.org/c/@Image_MakeFromBitmap](https://fiddle.skia.org/c/@Image_MakeFromBitmap)
          */
-        fun makeFromBitmap(bitmap: Bitmap): Image = makeFromBitmap(bitmap, bitmap)
-
-        internal fun makeFromBitmap(bitmap: Bitmap, cacheOwner: Bitmap?): Image {
+        fun makeFromBitmap(bitmap: Bitmap): Image {
             return try {
                 Stats.onNativeCall()
                 val ptr = _nMakeFromBitmap(getPtr(bitmap))
                 if (ptr == NullPointer) throw RuntimeException("Failed to Image::makeFromBitmap $bitmap")
-                Image(ptr, cacheOwner)
+                Image(ptr)
             } finally {
                 reachabilityBarrier(bitmap)
             }
@@ -354,14 +347,6 @@ class Image internal constructor(
             reachabilityBarrier(this)
             reachabilityBarrier(dst)
         }
-    }
-
-    internal val hasMinificationCacheOwner: Boolean
-        get() = sourceBitmap != null
-
-    internal fun minifiedForDraw(targetWidth: Int, targetHeight: Int): Image? {
-        val bitmap = sourceBitmap?.minifiedBitmapForDraw(this, targetWidth, targetHeight) ?: return null
-        return makeFromBitmap(bitmap, cacheOwner = null)
     }
 
     fun scalePixels(dst: Pixmap, samplingMode: SamplingMode, cache: Boolean): Boolean {

@@ -159,28 +159,123 @@ class BitmapTest {
     }
 
     @Test
-    fun minifiedBitmapCacheBelongsToBitmapGeneration() = runTest {
-        val bitmap = Bitmap()
-        assertTrue(bitmap.allocN32Pixels(64, 64))
+    fun linearDownscaleUsesMipmapsWithoutAliasing() = runTest {
+        assertCheckerboardDownscaleAntiAliased(
+            samplingMode = SamplingMode.LINEAR,
+            src = Rect.makeWH(256f, 256f),
+            dstSize = 32,
+        )
+    }
 
-        val first = Image.makeFromBitmap(bitmap).use { image ->
-            assertNotNull(bitmap.minifiedBitmapForDraw(image, 16, 16))
-        }
-        val second = Image.makeFromBitmap(bitmap).use { image ->
-            assertNotNull(bitmap.minifiedBitmapForDraw(image, 16, 16))
-        }
-        assertSame(first, second)
-        assertTrue(first.isImmutable)
+    @Test
+    fun cubicDownscaleBeyondHalfUsesMipmapsWithoutAliasing() = runTest {
+        assertCheckerboardDownscaleAntiAliased(
+            samplingMode = SamplingMode.MITCHELL,
+            src = Rect.makeWH(256f, 256f),
+            dstSize = 32,
+        )
+    }
 
-        bitmap.notifyPixelsChanged()
-        val afterMutation = Image.makeFromBitmap(bitmap).use { image ->
-            assertNotNull(bitmap.minifiedBitmapForDraw(image, 16, 16))
-        }
-        assertNotSame(first, afterMutation)
+    @Test
+    fun subRectDownscaleUsesMipmapsWithoutAliasing() = runTest {
+        assertCheckerboardDownscaleAntiAliased(
+            samplingMode = SamplingMode.LINEAR,
+            src = Rect.makeXYWH(64f, 64f, 128f, 128f),
+            dstSize = 16,
+        )
+    }
 
-        bitmap.close()
-        first.close()
-        afterMutation.close()
+    @Test
+    fun nearestNeighborDownscaleRemainsUnfiltered() = runTest {
+        val source = makeCheckerboardBitmap(256)
+        val dstSize = 32
+        val target = Bitmap().apply {
+            allocPixels(ImageInfo.makeS32(dstSize, dstSize, ColorAlphaType.PREMUL))
+        }
+        try {
+            Image.makeFromBitmap(source).use { image ->
+                Canvas(target).use { canvas ->
+                    canvas.drawImageRect(
+                        image,
+                        Rect.makeWH(256f, 256f),
+                        Rect.makeWH(dstSize.toFloat(), dstSize.toFloat()),
+                        SamplingMode.DEFAULT,
+                        null,
+                        true,
+                    )
+                }
+            }
+            for (y in 4 until dstSize - 4) {
+                for (x in 4 until dstSize - 4) {
+                    val red = (target.getColor(x, y) ushr 16) and 0xFF
+                    assertTrue(
+                        red == 0 || red == 255,
+                        "Expected unfiltered nearest-neighbor sample (0 or 255) at ($x,$y), got $red",
+                    )
+                }
+            }
+        } finally {
+            target.close()
+            source.close()
+        }
+    }
+
+    private fun assertCheckerboardDownscaleAntiAliased(
+        samplingMode: SamplingMode,
+        src: Rect,
+        dstSize: Int,
+    ) {
+        val source = makeCheckerboardBitmap(256)
+        val target = Bitmap().apply {
+            allocPixels(ImageInfo.makeS32(dstSize, dstSize, ColorAlphaType.PREMUL))
+        }
+        try {
+            Image.makeFromBitmap(source).use { image ->
+                Canvas(target).use { canvas ->
+                    canvas.drawImageRect(
+                        image,
+                        src,
+                        Rect.makeWH(dstSize.toFloat(), dstSize.toFloat()),
+                        samplingMode,
+                        null,
+                        true,
+                    )
+                }
+            }
+            for (y in 2 until dstSize - 2) {
+                for (x in 2 until dstSize - 2) {
+                    val red = (target.getColor(x, y) ushr 16) and 0xFF
+                    assertTrue(
+                        red in 105..150,
+                        "Expected anti-aliased mid-gray around 128 at ($x,$y), got $red",
+                    )
+                }
+            }
+        } finally {
+            target.close()
+            source.close()
+        }
+    }
+
+    private fun makeCheckerboardBitmap(size: Int): Bitmap {
+        val source = Bitmap().apply {
+            allocPixels(ImageInfo.makeS32(size, size, ColorAlphaType.PREMUL))
+            erase(0xFF000000.toInt())
+        }
+        val sourceCanvas = Canvas(source)
+        val whitePaint = Paint().apply { color = 0xFFFFFFFF.toInt() }
+        try {
+            for (y in 0 until size) {
+                for (x in (y and 1) until size step 2) {
+                    sourceCanvas.drawRect(Rect.makeXYWH(x.toFloat(), y.toFloat(), 1f, 1f), whitePaint)
+                }
+            }
+        } finally {
+            whitePaint.close()
+            sourceCanvas.close()
+        }
+        source.setImmutable()
+        return source
     }
 
     @Test

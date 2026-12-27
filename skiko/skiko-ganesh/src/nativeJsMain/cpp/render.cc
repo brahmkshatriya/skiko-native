@@ -17,8 +17,14 @@ SKIKO_EXPORT KNativePointer org_jetbrains_skiko_RenderTargetsKt_makeGLRenderTarg
     return reinterpret_cast<KNativePointer>(target);
 }
 
+extern "C" KNativePointer org_jetbrains_skia_DirectContext__1nMakeGL();
+
 SKIKO_EXPORT KNativePointer org_jetbrains_skiko_RenderTargetsKt_makeGLContextNative() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    return org_jetbrains_skia_DirectContext__1nMakeGL();
+#else
     return reinterpret_cast<KNativePointer>(GrDirectContexts::MakeGL().release());
+#endif
 }
 
 SKIKO_EXPORT KNativePointer org_jetbrains_skiko_RenderTargetsKt_makeMetalRenderTargetNative

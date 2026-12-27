@@ -62,13 +62,32 @@ internal class MacosOpenGLRenderer(
         height: Int,
         waitForVsync: Boolean,
         block: (Canvas) -> Unit,
+    ): Boolean =
+        renderFrame(
+            width = width,
+            height = height,
+            waitForVsync = waitForVsync,
+            preserveBackBuffer = false,
+        ) { canvas, _ ->
+            block(canvas)
+            null
+        }
+
+    override fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
     ): Boolean {
         makeCurrent()
         component.setOpenGlSwapInterval(if (waitForVsync) 1 else 0)
         ensureSurface(width, height)
         val skiaSurface = checkNotNull(surface)
-        skiaSurface.canvas.clear(Color.TRANSPARENT)
-        block(skiaSurface.canvas)
+        if (!preserveBackBuffer) {
+            skiaSurface.canvas.clear(Color.TRANSPARENT)
+        }
+        draw(skiaSurface.canvas, 0)
         skiaSurface.flushAndSubmit()
         component.swapOpenGlBuffers()
         return true

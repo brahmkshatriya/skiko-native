@@ -139,7 +139,7 @@ val ganeshDependencies: SkikoDependencyScope.() -> Unit = {
                 compilerFlags("-DSK_METAL")
             }
             linux {
-                dynamicSystemLibs("GL")
+                dynamicSystemLibs("OpenGL")
                 compilerFlags("-DSK_VULKAN")
                 arm64 { dynamicSystemLibs("EGL") }
             }

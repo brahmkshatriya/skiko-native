@@ -67,6 +67,23 @@ internal class MacosMetalRenderer(
         height: Int,
         waitForVsync: Boolean,
         block: (Canvas) -> Unit,
+    ): Boolean =
+        renderFrame(
+            width = width,
+            height = height,
+            waitForVsync = waitForVsync,
+            preserveBackBuffer = false,
+        ) { canvas, _ ->
+            block(canvas)
+            null
+        }
+
+    override fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
     ): Boolean {
         check(!closed) { "Renderer is closed" }
         require(width > 0 && height > 0)
@@ -77,7 +94,7 @@ internal class MacosMetalRenderer(
             metalLayer.displaySyncEnabled = waitForVsync
 
             val drawable = metalLayer.nextDrawable() ?: return@autoreleasepool false
-            renderDrawable(drawable, width, height, block)
+            renderDrawable(drawable, width, height, preserveBackBuffer, draw)
             true
         }
     }
@@ -97,7 +114,8 @@ internal class MacosMetalRenderer(
         drawable: CAMetalDrawableProtocol,
         width: Int,
         height: Int,
-        block: (Canvas) -> Unit,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
     ) {
         val renderTarget = BackendRenderTarget.makeMetal(width, height, drawable.texture.objcPtr())
         try {
@@ -111,8 +129,10 @@ internal class MacosMetalRenderer(
                     surfaceProps = SurfaceProps(pixelGeometry = component.pixelGeometry),
                 ) ?: throw RenderException("Skia could not wrap the macOS Metal drawable")
             try {
-                surface.canvas.clear(Color.TRANSPARENT)
-                block(surface.canvas)
+                if (!preserveBackBuffer) {
+                    surface.canvas.clear(Color.TRANSPARENT)
+                }
+                draw(surface.canvas, 0)
                 surface.flushAndSubmit()
             } finally {
                 surface.close()

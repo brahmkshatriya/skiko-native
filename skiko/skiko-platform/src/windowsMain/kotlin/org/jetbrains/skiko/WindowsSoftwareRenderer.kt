@@ -35,6 +35,7 @@ internal class WindowsSoftwareRenderer(
     private var surface: Surface? = null
     private var width = 0
     private var height = 0
+    private var hasValidContents = false
     private var closed = false
 
     override fun render(
@@ -43,11 +44,33 @@ internal class WindowsSoftwareRenderer(
         waitForVsync: Boolean,
         block: (Canvas) -> Unit,
     ) {
+        renderFrame(
+            width = width,
+            height = height,
+            waitForVsync = waitForVsync,
+            preserveBackBuffer = false,
+        ) { canvas, _ ->
+            block(canvas)
+            null
+        }
+    }
+
+    override fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
+    ) {
         check(!closed) { "Renderer is closed" }
-        ensureSurface(width, height)
+        val recreated = ensureSurface(width, height)
         val rasterSurface = checkNotNull(surface)
-        rasterSurface.canvas.clear(Color.TRANSPARENT)
-        block(rasterSurface.canvas)
+        val bufferAge = if (preserveBackBuffer && !recreated && hasValidContents) 1 else 0
+        if (!preserveBackBuffer) {
+            rasterSurface.canvas.clear(Color.TRANSPARENT)
+        }
+        draw(rasterSurface.canvas, bufferAge)
+        hasValidContents = true
         rasterSurface.flush()
         val pixels = checkNotNull(pixmap)
         window.presentSoftwareFrame(pixels.addr, width, height, pixels.rowBytes)
@@ -67,9 +90,9 @@ internal class WindowsSoftwareRenderer(
         return result
     }
 
-    private fun ensureSurface(newWidth: Int, newHeight: Int) {
+    private fun ensureSurface(newWidth: Int, newHeight: Int): Boolean {
         require(newWidth > 0 && newHeight > 0)
-        if (surface != null && width == newWidth && height == newHeight) return
+        if (surface != null && width == newWidth && height == newHeight) return false
 
         closeSurface()
         width = newWidth
@@ -86,6 +109,7 @@ internal class WindowsSoftwareRenderer(
                 pixmap = checkNotNull(pixmap),
                 surfaceProps = SurfaceProps(pixelGeometry = pixelGeometry),
             )
+        return true
     }
 
     override fun close(contextLost: Boolean) {
@@ -95,6 +119,7 @@ internal class WindowsSoftwareRenderer(
     }
 
     private fun closeSurface() {
+        hasValidContents = false
         surface?.close()
         surface = null
         pixmap?.close()

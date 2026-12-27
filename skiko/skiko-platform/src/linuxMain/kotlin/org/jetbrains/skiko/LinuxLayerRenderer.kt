@@ -10,6 +10,16 @@ internal interface LinuxLayerRenderer {
 
     fun render(width: Int, height: Int, waitForVsync: Boolean, block: (Canvas) -> Unit)
 
+    fun renderFrame(
+        width: Int,
+        height: Int,
+        waitForVsync: Boolean,
+        preserveBackBuffer: Boolean,
+        draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
+    ) {
+        render(width, height, waitForVsync) { canvas -> draw(canvas, 0) }
+    }
+
     fun snapshot(width: Int, height: Int): Bitmap
 
     fun isContextLost(): Boolean = false

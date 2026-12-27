@@ -37,6 +37,8 @@ struct WindowsDirect3DDevice {
   HRESULT lastError = S_OK;
   bool transparencyRequested = false;
   bool transparencySupported = false;
+  bool preservesBackBuffers = false;
+  bool hasPresentedCurrentSize = false;
   IDCompositionDevice *compositionDevice = nullptr;
   IDCompositionTarget *compositionTarget = nullptr;
   IDCompositionVisual *compositionVisual = nullptr;
@@ -226,7 +228,8 @@ HRESULT attachDirectComposition(WindowsDirect3DDevice *state,
 }
 
 HRESULT createSwapChainAttempt(WindowsDirect3DDevice *state, UINT width,
-                               UINT height, bool composition, UINT flags,
+                               UINT height, bool composition,
+                               DXGI_SWAP_EFFECT swapEffect, UINT flags,
                                IDXGISwapChain1 **result) {
   IDXGIFactory4 *factory = nullptr;
   HRESULT status = CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
@@ -242,7 +245,7 @@ HRESULT createSwapChainAttempt(WindowsDirect3DDevice *state, UINT width,
   description.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   description.BufferCount = state->bufferCount;
   description.Scaling = DXGI_SCALING_STRETCH;
-  description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+  description.SwapEffect = swapEffect;
   description.AlphaMode =
       composition ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_UNSPECIFIED;
   description.Flags = flags;
@@ -260,6 +263,30 @@ HRESULT createSwapChainAttempt(WindowsDirect3DDevice *state, UINT width,
   return status;
 }
 
+HRESULT createSwapChainWithPreferredEffect(WindowsDirect3DDevice *state,
+                                           UINT width, UINT height,
+                                           bool composition, UINT preferredFlags,
+                                           IDXGISwapChain1 **result) {
+  // Prefer FLIP_SEQUENTIAL so DXGI preserves each swap-chain buffer across Present1 calls
+  // and accepts dirty-rect partial presentation. Fall back to FLIP_DISCARD if unavailable.
+  constexpr DXGI_SWAP_EFFECT swapEffects[] = {
+      DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
+      DXGI_SWAP_EFFECT_FLIP_DISCARD,
+  };
+  HRESULT lastResult = E_FAIL;
+  for (DXGI_SWAP_EFFECT swapEffect : swapEffects) {
+    lastResult = createSwapChainAttempt(state, width, height, composition,
+                                        swapEffect, preferredFlags, result);
+    if (SUCCEEDED(lastResult))
+      return lastResult;
+    lastResult = createSwapChainAttempt(state, width, height, composition,
+                                        swapEffect, 0, result);
+    if (SUCCEEDED(lastResult))
+      return lastResult;
+  }
+  return lastResult;
+}
+
 HRESULT createSwapChain(WindowsDirect3DDevice *state, UINT width, UINT height) {
   constexpr UINT preferredFlags =
       DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
@@ -270,11 +297,8 @@ HRESULT createSwapChain(WindowsDirect3DDevice *state, UINT width, UINT height) {
   // capacity-backed swap chain remains larger. CreateSwapChainForHwnd instead stretches the full
   // backing buffer to the client area, shrinking current-size content whenever spare capacity is
   // present.
-  result = createSwapChainAttempt(state, width, height, true, preferredFlags,
-                                  &swapChain1);
-  if (FAILED(result)) {
-    result = createSwapChainAttempt(state, width, height, true, 0, &swapChain1);
-  }
+  result = createSwapChainWithPreferredEffect(state, width, height, true,
+                                              preferredFlags, &swapChain1);
   if (SUCCEEDED(result)) {
     result = attachDirectComposition(state, swapChain1);
     if (FAILED(result)) {
@@ -284,12 +308,8 @@ HRESULT createSwapChain(WindowsDirect3DDevice *state, UINT width, UINT height) {
   }
 
   if (swapChain1 == nullptr) {
-    result = createSwapChainAttempt(state, width, height, false, preferredFlags,
-                                    &swapChain1);
-    if (FAILED(result)) {
-      result =
-          createSwapChainAttempt(state, width, height, false, 0, &swapChain1);
-    }
+    result = createSwapChainWithPreferredEffect(state, width, height, false,
+                                                preferredFlags, &swapChain1);
   }
   if (FAILED(result))
     return remember(state, result);
@@ -302,6 +322,9 @@ HRESULT createSwapChain(WindowsDirect3DDevice *state, UINT width, UINT height) {
   DXGI_SWAP_CHAIN_DESC1 actualDescription = {};
   state->swapChain->GetDesc1(&actualDescription);
   state->swapChainFlags = actualDescription.Flags;
+  state->preservesBackBuffers =
+      actualDescription.SwapEffect == DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+  state->hasPresentedCurrentSize = false;
   IDXGISwapChain2 *swapChain2 = nullptr;
   if (SUCCEEDED(state->swapChain->QueryInterface(IID_PPV_ARGS(&swapChain2)))) {
     swapChain2->SetMaximumFrameLatency(state->bufferCount - 1);
@@ -333,6 +356,7 @@ HRESULT resizeSwapChain(WindowsDirect3DDevice *state, UINT width, UINT height) {
         swapChain2->GetFrameLatencyWaitableObject();
   }
   releaseCom(swapChain2);
+  state->hasPresentedCurrentSize = false;
   state->currentBufferIndex = state->swapChain->GetCurrentBackBufferIndex();
   state->lastError = S_OK;
   return S_OK;
@@ -490,6 +514,7 @@ extern "C" KInt skiko_windows_d3d_set_source_size(KNativePointer handle,
   result = state->swapChain->SetMatrixTransform(&transform);
   if (FAILED(result))
     return static_cast<KInt>(remember(state, result));
+  state->hasPresentedCurrentSize = false;
   state->lastError = S_OK;
   return S_OK;
 }
@@ -531,15 +556,59 @@ extern "C" KInt skiko_windows_d3d_current_buffer_index(KNativePointer handle) {
   return state == nullptr ? -1 : static_cast<KInt>(state->currentBufferIndex);
 }
 
-extern "C" KInt skiko_windows_d3d_present(KNativePointer handle,
-                                          KBoolean waitForVsync) {
+extern "C" KInt skiko_windows_d3d_present_with_damage(
+    KNativePointer handle, KBoolean waitForVsync, KNativePointer rectsPtr,
+    KInt rectCount, KInt sourceWidth, KInt sourceHeight) {
   auto *state = reinterpret_cast<WindowsDirect3DDevice *>(handle);
   if (state == nullptr || state->swapChain == nullptr)
     return E_INVALIDARG;
   const UINT renderedBufferIndex = state->currentBufferIndex;
-  HRESULT result = state->swapChain->Present(waitForVsync != 0 ? 1 : 0, 0);
+  const UINT syncInterval = waitForVsync != 0 ? 1 : 0;
+
+  constexpr KInt kMaxPresentDirtyRects = 16;
+  RECT dirtyRects[kMaxPresentDirtyRects];
+  UINT validCount = 0;
+  if (rectsPtr != nullptr && rectCount > 0 && state->preservesBackBuffers &&
+      state->hasPresentedCurrentSize && sourceWidth > 0 && sourceHeight > 0) {
+    const auto *rects = reinterpret_cast<const KInt *>(rectsPtr);
+    const KInt clampedCount =
+        rectCount > kMaxPresentDirtyRects ? kMaxPresentDirtyRects : rectCount;
+    for (KInt i = 0; i < clampedCount; ++i) {
+      const KInt x = rects[i * 4];
+      const KInt y = rects[i * 4 + 1];
+      const KInt w = rects[i * 4 + 2];
+      const KInt h = rects[i * 4 + 3];
+      const LONG left = x < 0 ? 0 : (x > sourceWidth ? sourceWidth : x);
+      const LONG top = y < 0 ? 0 : (y > sourceHeight ? sourceHeight : y);
+      const KInt rawRight = x + w;
+      const KInt rawBottom = y + h;
+      const LONG right = rawRight < left
+                             ? left
+                             : (rawRight > sourceWidth ? sourceWidth : rawRight);
+      const LONG bottom = rawBottom < top
+                              ? top
+                              : (rawBottom > sourceHeight ? sourceHeight : rawBottom);
+      if (left < right && top < bottom) {
+        dirtyRects[validCount++] = {left, top, right, bottom};
+      }
+    }
+  }
+
+  HRESULT result = S_OK;
+  if (validCount > 0) {
+    DXGI_PRESENT_PARAMETERS presentParams = {};
+    presentParams.DirtyRectsCount = validCount;
+    presentParams.pDirtyRects = dirtyRects;
+    result = state->swapChain->Present1(syncInterval, 0, &presentParams);
+    if (result == DXGI_ERROR_INVALID_CALL) {
+      result = state->swapChain->Present(syncInterval, 0);
+    }
+  } else {
+    result = state->swapChain->Present(syncInterval, 0);
+  }
   if (FAILED(result))
     return static_cast<KInt>(remember(state, result));
+  state->hasPresentedCurrentSize = true;
   const UINT64 fenceValue = state->nextFenceValue++;
   result = state->queue->Signal(state->fence, fenceValue);
   if (FAILED(result))
@@ -548,6 +617,18 @@ extern "C" KInt skiko_windows_d3d_present(KNativePointer handle,
   state->currentBufferIndex = state->swapChain->GetCurrentBackBufferIndex();
   state->lastError = S_OK;
   return S_OK;
+}
+
+extern "C" KInt skiko_windows_d3d_present(KNativePointer handle,
+                                          KBoolean waitForVsync) {
+  return skiko_windows_d3d_present_with_damage(handle, waitForVsync, nullptr, 0,
+                                               0, 0);
+}
+
+extern "C" KBoolean
+skiko_windows_d3d_preserves_back_buffers(KNativePointer handle) {
+  auto *state = reinterpret_cast<WindowsDirect3DDevice *>(handle);
+  return state != nullptr && state->preservesBackBuffers ? 1 : 0;
 }
 
 extern "C" KBoolean

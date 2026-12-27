@@ -13,6 +13,7 @@ import org.jetbrains.skia.Color
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skia.PixelGeometry
+import org.jetbrains.skia.Rect
 import org.jetbrains.skia.Surface
 import org.jetbrains.skia.impl.Native.Companion.NullPointer
 import org.jetbrains.skia.impl.NativePointer
@@ -77,6 +78,56 @@ class SkiaLayerLinuxTest {
         assertTrue(layer.render())
         assertEquals(1, host.presentedFrames)
         layer.detach()
+    }
+
+    @Test
+    fun softwareRenderFramePreservesBackBufferAndForwardsDamage() {
+        val host = SoftwareTestHost()
+        val layer =
+            SkiaLayer(
+                SkiaLayerProperties(
+                    isVsyncEnabled = false,
+                    renderApi = GraphicsApi.SOFTWARE_FAST,
+                )
+            )
+        layer.attachTo(host)
+        try {
+            val ages = mutableListOf<Int>()
+            assertTrue(
+                layer.renderFrame(force = true, preserveBackBuffer = true) { canvas, _, _, age ->
+                    ages += age
+                    canvas.clear(Color.RED)
+                    null
+                }
+            )
+            assertEquals(listOf(0), ages)
+            assertEquals(0, host.lastDamageRectCount)
+
+            val dirty = intArrayOf(4, 4, 8, 8)
+            assertTrue(
+                layer.renderFrame(force = true, preserveBackBuffer = true) { canvas, _, _, age ->
+                    ages += age
+                    canvas.save()
+                    canvas.clipRect(Rect.makeXYWH(4f, 4f, 8f, 8f))
+                    canvas.clear(Color.BLUE)
+                    canvas.restore()
+                    dirty
+                }
+            )
+            assertEquals(listOf(0, 1), ages)
+            assertEquals(1, host.lastDamageRectCount)
+            assertEquals(dirty.toList(), host.lastDamageRects?.toList())
+
+            val shot = layer.snapshot(host.drawableWidth, host.drawableHeight)
+            try {
+                assertEquals(Color.RED, shot.getColor(0, 0))
+                assertEquals(Color.BLUE, shot.getColor(6, 6))
+            } finally {
+                shot.close()
+            }
+        } finally {
+            layer.detach()
+        }
     }
 
     @Test
@@ -343,6 +394,8 @@ private class SoftwareTestHost(
     var softwareBeginCount = 0
     var softwareEndCount = 0
     var presentedFrames = 0
+    var lastDamageRects: IntArray? = null
+    var lastDamageRectCount = 0
 
     override fun createOpenGlContext(): NativePointer = NullPointer
 
@@ -370,6 +423,19 @@ private class SoftwareTestHost(
         assertTrue(rowBytes >= width * 4)
         inspectPixels(pixels)
         presentedFrames += 1
+    }
+
+    override fun presentSoftwareFrame(
+        pixels: NativePointer,
+        width: Int,
+        height: Int,
+        rowBytes: Int,
+        damageRects: IntArray?,
+        rectCount: Int,
+    ) {
+        lastDamageRects = damageRects?.copyOf()
+        lastDamageRectCount = rectCount
+        presentSoftwareFrame(pixels, width, height, rowBytes)
     }
 
     override fun endSoftwareRendering() {

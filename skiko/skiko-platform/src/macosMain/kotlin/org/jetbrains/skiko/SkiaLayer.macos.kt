@@ -195,6 +195,19 @@ actual open class SkiaLayer {
 
     @InternalSkikoApi
     fun render(force: Boolean = false): Boolean {
+        val delegate = renderDelegate ?: return false
+        return renderFrame(force = force, preserveBackBuffer = false) { canvas, width, height, _ ->
+            delegate.onRender(canvas, width, height, currentNanoTime())
+            null
+        }
+    }
+
+    @InternalSkikoApi
+    fun renderFrame(
+        force: Boolean = false,
+        preserveBackBuffer: Boolean = true,
+        draw: (canvas: Canvas, width: Int, height: Int, bufferAge: Int) -> IntArray?,
+    ): Boolean {
         val component = macosComponent
         if (component == null) {
             needRender(throttledToVsync = !force)
@@ -202,7 +215,6 @@ actual open class SkiaLayer {
         }
         if (!force && !macosRenderPending) return false
         val renderer = macosRenderer ?: return false
-        val delegate = renderDelegate ?: return false
         val width = component.drawableWidth.coerceAtLeast(0)
         val height = component.drawableHeight.coerceAtLeast(0)
         if (width <= 0 || height <= 0) return false
@@ -210,9 +222,10 @@ actual open class SkiaLayer {
         val waitForVsync = if (macosRenderPending) macosRenderWaitsForVsync else true
         macosRenderPending = false
         macosRenderWaitsForVsync = true
-        val rendered = renderer.render(width, height, waitForVsync) { canvas ->
-            delegate.onRender(canvas, width, height, currentNanoTime())
-        }
+        val rendered =
+            renderer.renderFrame(width, height, waitForVsync, preserveBackBuffer) { canvas, bufferAge ->
+                draw(canvas, width, height, bufferAge)
+            }
         if (!rendered) {
             macosRenderPending = true
             macosRenderWaitsForVsync = waitForVsync
