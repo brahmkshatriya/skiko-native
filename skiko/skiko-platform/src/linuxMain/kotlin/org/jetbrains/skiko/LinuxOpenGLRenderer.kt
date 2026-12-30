@@ -234,6 +234,18 @@ internal class LinuxOpenGLRenderer(
     override fun isContextLost(): Boolean =
         closed || component.isOpenGlContextLost(openGlContext)
 
+    override fun trimMemory() {
+        if (closed || isContextLost()) return
+        makeCurrent()
+        surface?.close()
+        surface = null
+        renderTarget?.close()
+        renderTarget = null
+        width = 0
+        height = 0
+        directContext.freeGpuResources()
+    }
+
     override fun close(contextLost: Boolean) {
         if (closed) return
         if (contextLost) {

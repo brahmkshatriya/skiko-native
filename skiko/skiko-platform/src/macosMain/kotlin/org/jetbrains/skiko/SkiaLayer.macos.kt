@@ -235,6 +235,11 @@ actual open class SkiaLayer {
     }
 
     @InternalSkikoApi
+    fun trimMemory() {
+        runCatching { macosRenderer?.trimMemory() }
+    }
+
+    @InternalSkikoApi
     val rendererDescription: String
         get() = macosRenderer?.description ?: "Skiko ${renderApi.name}"
 

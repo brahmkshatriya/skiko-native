@@ -20,5 +20,7 @@ internal interface MacosNativeRenderer {
         draw: (canvas: Canvas, bufferAge: Int) -> IntArray?,
     ): Boolean = render(width, height, waitForVsync) { canvas -> draw(canvas, 0) }
 
+    fun trimMemory() {}
+
     fun close()
 }

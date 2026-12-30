@@ -31,6 +31,8 @@ internal interface LinuxLayerRenderer {
         error("OpenGL textures require the OpenGL renderer")
     }
 
+    fun trimMemory() {}
+
     fun close(contextLost: Boolean = false)
 }
 

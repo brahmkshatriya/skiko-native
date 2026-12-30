@@ -451,6 +451,50 @@ class RenderNodeTest {
         context.close()
     }
 
+    @Test
+    fun emptySnapshotQuickRejectStillInvalidatesObserverOnRedraw() {
+        // Reproduces a node becoming empty, notifying its parent on an appearance change
+        // (alpha), getting quickRejected by the parent's snapshot update (leaving
+        // observersNotified stuck true if cleared only after quickReject), and then
+        // re-recording visible content that must invalidate the parent's cached snapshot.
+        val mutated = render { canvas ->
+            val child = node(Rect(0f, 0f, 16f, 16f))
+            child.beginRecording()
+            child.endRecording()
+
+            val parent = node(Rect(0f, 0f, 16f, 16f))
+            child.drawInto(parent.beginRecording())
+            parent.endRecording()
+
+            // First draw builds empty snapshots for both child and parent.
+            parent.drawInto(canvas)
+
+            // Appearance change marks child.observersNotified = true without dropping
+            // child.contentSnapshot (which has an empty cullRect).
+            child.alpha = 0.5f
+            // Parent rebuilds its snapshot and quickRejects child's empty snapshot.
+            parent.drawInto(canvas)
+
+            // Child becomes visible again and re-records non-empty content.
+            child.alpha = 1f
+            fill(child, Color.RED, 16f, 16f)
+
+            canvas.clear(Color.TRANSPARENT)
+            parent.drawInto(canvas)
+        }
+
+        val fresh = render { canvas ->
+            val child = node(Rect(0f, 0f, 16f, 16f))
+            fill(child, Color.RED, 16f, 16f)
+            val parent = node(Rect(0f, 0f, 16f, 16f))
+            child.drawInto(parent.beginRecording())
+            parent.endRecording()
+            parent.drawInto(canvas)
+        }
+
+        assertContentEquals(fresh, mutated)
+    }
+
     // The nodes a test builds, the surface they draw into and the pixels that come out.
     // Everything created here is closed even when an assertion fails partway through.
     private class RenderScope(val context: RenderNodeContext, val surface: Surface) {

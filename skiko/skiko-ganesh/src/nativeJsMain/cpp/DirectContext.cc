@@ -201,6 +201,20 @@ SKIKO_EXPORT void org_jetbrains_skia_DirectContext__1nSetResourceCacheLimit
     context->setResourceCacheLimit((size_t) maxResourceBytes);
 }
 
+SKIKO_EXPORT void org_jetbrains_skia_DirectContext__1nFreeGpuResources
+  (KNativePointer ptr) {
+    GrDirectContext* context = reinterpret_cast<GrDirectContext*>(ptr);
+    context->freeGpuResources();
+}
+
+SKIKO_EXPORT void org_jetbrains_skia_DirectContext__1nPurgeUnlockedResources
+  (KNativePointer ptr, KBoolean scratchResourcesOnly) {
+    GrDirectContext* context = reinterpret_cast<GrDirectContext*>(ptr);
+    context->purgeUnlockedResources(
+        scratchResourcesOnly ? GrPurgeResourceOptions::kScratchResourcesOnly
+                             : GrPurgeResourceOptions::kAllResources);
+}
+
 GrSyncCpu grSyncCpuFromBool(bool syncCpu) {
     if (syncCpu) return GrSyncCpu::kYes;
     return GrSyncCpu::kNo;

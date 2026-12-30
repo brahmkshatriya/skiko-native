@@ -337,6 +337,39 @@ class SkiaLayerLinuxTest {
         assertEquals(2, layer.diagnostics.effectiveFrameBufferCount)
         layer.detach()
     }
+
+    @Test
+    fun trimMemoryDelegatesToRendererAndSoftwareRendererRecoversOnNextFrame() {
+        val fake = FakeRenderer(GraphicsApi.OPENGL)
+        linuxLayerRendererFactoryOverride = { _, _, _ -> fake }
+        try {
+            val layer = SkiaLayer(SkiaLayerProperties(renderApi = GraphicsApi.OPENGL))
+            layer.attachTo(SoftwareTestHost())
+            layer.trimMemory()
+            assertEquals(1, fake.trimMemoryCount)
+            fake.contextLost = true
+            layer.trimMemory()
+            assertEquals(1, fake.trimMemoryCount)
+            layer.detach()
+        } finally {
+            linuxLayerRendererFactoryOverride = null
+            fake.disposeSurface()
+        }
+
+        val host = SoftwareTestHost()
+        val softwareLayer = SkiaLayer(SkiaLayerProperties(renderApi = GraphicsApi.SOFTWARE_FAST))
+        softwareLayer.renderDelegate =
+            SkikoRenderDelegate { canvas, _, _, _ ->
+                canvas.clear(0xFF112233.toInt())
+            }
+        softwareLayer.attachTo(host)
+        assertTrue(softwareLayer.render(force = true))
+        assertEquals(1, host.presentedFrames)
+        softwareLayer.trimMemory()
+        assertTrue(softwareLayer.render(force = true))
+        assertEquals(2, host.presentedFrames)
+        softwareLayer.detach()
+    }
 }
 
 private class FakeRenderer(
@@ -349,6 +382,7 @@ private class FakeRenderer(
     var contextLost = false
     var closedAfterContextLoss = false
     var renderCount = 0
+    var trimMemoryCount = 0
     val waitForVsyncValues = mutableListOf<Boolean>()
 
     override fun render(
@@ -368,6 +402,10 @@ private class FakeRenderer(
     }
 
     override fun isContextLost(): Boolean = contextLost
+
+    override fun trimMemory() {
+        trimMemoryCount += 1
+    }
 
     override fun close(contextLost: Boolean) {
         closedAfterContextLoss = contextLost

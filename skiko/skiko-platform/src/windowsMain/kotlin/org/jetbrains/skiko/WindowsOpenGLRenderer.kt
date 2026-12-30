@@ -344,6 +344,23 @@ internal class WindowsOpenGLRenderer(
         return contextFailed
     }
 
+    override fun trimMemory() {
+        if (closed || contextFailed || !window.isValid) return
+        if (wglMakeCurrent(deviceContext, openGlContext) == 0) {
+            contextFailed = true
+            return
+        }
+        surface?.close()
+        surface = null
+        renderTarget?.close()
+        renderTarget = null
+        width = 0
+        height = 0
+        if (::directContext.isInitialized) {
+            directContext.freeGpuResources()
+        }
+    }
+
     override fun close(contextLost: Boolean) {
         releaseResources(contextLost = contextLost, propagateFailure = true)
     }

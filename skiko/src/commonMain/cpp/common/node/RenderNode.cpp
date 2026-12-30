@@ -371,6 +371,11 @@ void RenderNode::onDraw(SkCanvas* canvas) {
         canvas->concat(this->transformMatrix);
     }
 
+    // Whatever records this draw inlines the node afresh (even if culled below, an
+    // observer recording a snapshot caches the empty/clipped result), so its next change
+    // must be relayed to the observers again.
+    this->observersNotified = false;
+
     // Skip subtrees completely outside the current canvas clip (e.g., partial redraws)
     // when no shadow or ImageFilter can paint outside the node's own bounds.
     const bool boundsContainOutput =
@@ -399,10 +404,6 @@ void RenderNode::onDraw(SkCanvas* canvas) {
             }
         }
     }
-
-    // Whatever records this draw inlines the node afresh, so its next change must be
-    // relayed to the observers again.
-    this->observersNotified = false;
 
     if (this->shadowElevation > 0) {
         auto lightGeometry = this->context->getLightGeometry();

@@ -414,6 +414,11 @@ internal class WindowsDirect3DRenderer(
         return contextFailed
     }
 
+    override fun trimMemory() {
+        if (closed || contextFailed || nativeDevice == NativePtr.NULL || !window.isValid) return
+        directContext?.freeGpuResources()
+    }
+
     override fun close(contextLost: Boolean) {
         releaseResources(contextLost = contextLost, propagateFailure = true)
     }

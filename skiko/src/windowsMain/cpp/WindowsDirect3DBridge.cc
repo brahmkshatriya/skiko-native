@@ -205,8 +205,10 @@ HRESULT attachDirectComposition(WindowsDirect3DDevice *state,
                    reinterpret_cast<void **>(&state->compositionDevice));
   if (FAILED(result))
     return result;
+  // Place the DirectComposition visual behind child HWNDs (topmost = FALSE) so embedded native
+  // Win32 child controls (such as WebView2) render above the Skia surface instead of being covered.
   result = state->compositionDevice->CreateTargetForHwnd(
-      state->window, TRUE, &state->compositionTarget);
+      state->window, FALSE, &state->compositionTarget);
   if (FAILED(result))
     return result;
   result = state->compositionDevice->CreateVisual(&state->compositionVisual);

@@ -109,6 +109,13 @@ internal class LinuxSoftwareRenderer(
         return true
     }
 
+    override fun trimMemory() {
+        if (closed) return
+        closeSurface()
+        width = 0
+        height = 0
+    }
+
     override fun close(contextLost: Boolean) {
         if (closed) return
         closed = true

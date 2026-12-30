@@ -181,6 +181,32 @@ class DirectContext @InternalSkikoApi constructor(ptr: NativePointer, managed: B
     }
 
     /**
+     * Frees GPU resources created by this context (resource cache, glyph/path atlases, etc.)
+     * to reduce GPU and unified-memory pressure when a window is minimized or backgrounded.
+     */
+    fun freeGpuResources() {
+        try {
+            Stats.onNativeCall()
+            DirectContext_nFreeGpuResources(nativePtr)
+        } finally {
+            reachabilityBarrier(this)
+        }
+    }
+
+    /**
+     * Purges unlocked GPU resources cached by this context. Intended for backgrounding or
+     * memory-pressure transitions.
+     */
+    fun purgeUnlockedResources(scratchResourcesOnly: Boolean = false) {
+        try {
+            Stats.onNativeCall()
+            DirectContext_nPurgeUnlockedResources(nativePtr, scratchResourcesOnly)
+        } finally {
+            reachabilityBarrier(this)
+        }
+    }
+
+    /**
      * GPU resource cache limit. If the cache currently exceeds this limit,
      * it will be purged (LRU) to keep the cache within the limit.
      */
@@ -231,6 +257,18 @@ private external fun DirectContext_nGetResourceCacheLimit(ptr: NativePointer): L
 // Native call path: GrDirectContext::setResourceCacheLimit -> GrResourceCache::setLimit -> purgeAsNeeded
 @ForceNativeThreadState
 private external fun DirectContext_nSetResourceCacheLimit(ptr: NativePointer, maxResourceBytes: Long)
+
+@ExternalSymbolName("org_jetbrains_skia_DirectContext__1nFreeGpuResources")
+// Needs ForceNativeThreadState: flushes pending GPU work and releases cached textures/atlases.
+// Native call path: GrDirectContext::freeGpuResources -> GrResourceCache::purgeAllUnlocked
+@ForceNativeThreadState
+private external fun DirectContext_nFreeGpuResources(ptr: NativePointer)
+
+@ExternalSymbolName("org_jetbrains_skia_DirectContext__1nPurgeUnlockedResources")
+// Needs ForceNativeThreadState: releases unlocked GPU textures/buffers from the backend context.
+// Native call path: GrDirectContext::purgeUnlockedResources -> GrResourceCache::purgeUnlockedResources
+@ForceNativeThreadState
+private external fun DirectContext_nPurgeUnlockedResources(ptr: NativePointer, scratchResourcesOnly: Boolean)
 
 @ExternalSymbolName("org_jetbrains_skia_DirectContext__1nMakeGL")
 // Needs ForceNativeThreadState: creates a GPU context and queries OpenGL capabilities, which makes GL calls.

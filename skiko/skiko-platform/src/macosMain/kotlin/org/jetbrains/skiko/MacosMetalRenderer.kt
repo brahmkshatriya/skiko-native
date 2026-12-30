@@ -99,6 +99,11 @@ internal class MacosMetalRenderer(
         }
     }
 
+    override fun trimMemory() {
+        if (closed) return
+        directContext.freeGpuResources()
+    }
+
     override fun close() {
         if (closed) return
         closed = true

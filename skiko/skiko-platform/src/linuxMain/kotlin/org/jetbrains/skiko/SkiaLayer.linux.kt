@@ -226,6 +226,14 @@ actual open class SkiaLayer(
     }
 
     @InternalSkikoApi
+    fun trimMemory() {
+        if (rendering) return
+        val activeRenderer = renderer ?: return
+        if (activeRenderer.isContextLost()) return
+        runCatching { activeRenderer.trimMemory() }
+    }
+
+    @InternalSkikoApi
     val rendererDescription: String
         get() = checkNotNull(renderer) { "SkiaLayer is not attached" }.description
 

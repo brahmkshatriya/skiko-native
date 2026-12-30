@@ -148,6 +148,18 @@ internal class MacosOpenGLRenderer(
         return bitmap
     }
 
+    override fun trimMemory() {
+        if (closed) return
+        makeCurrent()
+        surface?.close()
+        surface = null
+        renderTarget?.close()
+        renderTarget = null
+        width = 0
+        height = 0
+        directContext.freeGpuResources()
+    }
+
     override fun close() {
         if (closed) return
         makeCurrent()
